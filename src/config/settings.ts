@@ -119,8 +119,17 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
   };
 }
 
+function getDefaultStorage(): Storage | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
-  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  const store = storage ?? getDefaultStorage();
   if (!store) return { ...DEFAULT_SETTINGS };
   try {
     const serialized = store.getItem(SETTINGS_STORAGE_KEY);
@@ -136,11 +145,11 @@ export function saveSettings(
   settings: GameSettings,
   storage?: Pick<Storage, 'setItem'>,
 ): void {
-  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  const store = storage ?? getDefaultStorage();
   if (!store) return;
   try {
     store.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(sanitizeSettings(settings)));
   } catch {
-    // Ignore quota/private-mode storage errors
+    // Ignore quota/private-mode/sandboxed-iframe storage errors
   }
 }
