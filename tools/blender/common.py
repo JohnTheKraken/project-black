@@ -50,6 +50,23 @@ def create_empty(name: str, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0), 
     return obj
 
 
+def generate_box_uvs(bm: bmesh.types.BMesh, uv_scale: float = 1.15):
+    """Generates clean, distortion-free triplanar box-projected UVs per face."""
+    uv_layer = bm.loops.layers.uv.verify()
+    for face in bm.faces:
+        n = face.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in face.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                u, v = co.x * uv_scale, co.y * uv_scale
+            elif ax >= ay and ax >= az:
+                u, v = co.y * uv_scale, co.z * uv_scale
+            else:
+                u, v = co.x * uv_scale, co.z * uv_scale
+            loop[uv_layer].uv = (u, v)
+
+
 def finish_mesh(
     name: str,
     bm: bmesh.types.BMesh,
@@ -62,6 +79,7 @@ def finish_mesh(
     smooth: bool = True,
 ):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    generate_box_uvs(bm)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
@@ -87,6 +105,13 @@ def finish_mesh(
         mod.harden_normals = False
         bpy.context.view_layer.objects.active = obj
         bpy.ops.object.modifier_apply(modifier=mod.name)
+
+        # Refresh box UVs after bevel adds chamfer faces so edge seams stay crisp
+        bm_post = bmesh.new()
+        bm_post.from_mesh(obj.data)
+        generate_box_uvs(bm_post)
+        bm_post.to_mesh(obj.data)
+        bm_post.free()
 
     return obj
 

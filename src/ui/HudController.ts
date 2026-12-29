@@ -7,12 +7,15 @@ import {
   type ObstacleCircle,
   type SkillId,
 } from '../game/entities';
+import { RARITY_COLORS } from '../game/items';
 
 export interface HudCallbacks {
   onSpawnPack: () => void;
   onResetZone: () => void;
   onRespawnAtPod: () => void;
   onOpenSettings: () => void;
+  onOpenGear: () => void;
+  onPickupLoot: (pickupId: number) => void;
   onToggleMute: () => void;
   onToggleHints: () => void;
   onTriggerSkill: (skillId: SkillId) => void;
@@ -59,6 +62,8 @@ export class HudController {
   private controlsStripEl!: HTMLElement;
   private controlsModeEl!: HTMLElement;
   private muteBtnEl!: HTMLButtonElement;
+  private gearBtnEl!: HTMLButtonElement;
+  private gearBadgeEl!: HTMLElement;
   private defeatBannerEl!: HTMLElement;
   private minimapWrapEl!: HTMLElement;
   private minimapCtx!: CanvasRenderingContext2D | null;
@@ -143,6 +148,10 @@ export class HudController {
       <!-- Top-Right Utility Bar + Path of Exile Corner Minimap -->
       <div class="hud-top-right-col">
         <div class="hud-top-right">
+          <button type="button" class="btn-utility btn-gear-trigger" id="btn-open-gear" title="Open Character & Gear Screen [I / C]">
+            GEAR <kbd>I</kbd>
+            <span class="gear-badge is-hidden" id="gear-btn-badge">0</span>
+          </button>
           <button type="button" class="btn-utility" id="btn-quick-mute" title="Mute / Unmute Audio" aria-label="Toggle Mute">
             <span class="mute-icon">VOL</span>
           </button>
@@ -180,6 +189,7 @@ export class HudController {
           <span><kbd>E</kbd> Blink Cleave</span>
           <span><kbd>SPACE</kbd> Dash</span>
           <span><kbd>1/2</kbd> Flasks</span>
+          <span><kbd>I</kbd> Gear Screen</span>
           <span><kbd>TAB</kbd> Minimap</span>
         </div>
       </aside>
@@ -281,6 +291,8 @@ export class HudController {
     this.controlsStripEl = this.hudRoot.querySelector('#controls-strip')!;
     this.controlsModeEl = this.hudRoot.querySelector('#controls-mode-badge')!;
     this.muteBtnEl = this.hudRoot.querySelector('#btn-quick-mute')!;
+    this.gearBtnEl = this.hudRoot.querySelector('#btn-open-gear')!;
+    this.gearBadgeEl = this.hudRoot.querySelector('#gear-btn-badge')!;
     this.defeatBannerEl = this.hudRoot.querySelector('#defeat-banner')!;
     this.minimapWrapEl = this.hudRoot.querySelector('#minimap-panel')!;
     const canvas = this.hudRoot.querySelector<HTMLCanvasElement>('#poe-minimap');
@@ -297,6 +309,9 @@ export class HudController {
     });
     this.hudRoot.querySelector('#btn-open-settings')?.addEventListener('click', () => {
       this.callbacks.onOpenSettings();
+    });
+    this.gearBtnEl.addEventListener('click', () => {
+      this.callbacks.onOpenGear();
     });
     this.muteBtnEl.addEventListener('click', () => {
       this.callbacks.onToggleMute();
@@ -405,6 +420,19 @@ export class HudController {
     this.dpsValueEl.textContent = `${snapshot.telemetry.dps}`;
     const fpsVal = this.hudRoot.querySelector('#tele-fps');
     if (fpsVal) fpsVal.textContent = `${snapshot.fps}`;
+
+    // Gear button bag count / unread loot indicator
+    const hasUnread = snapshot.unreadLootCount > 0;
+    this.gearBtnEl.classList.toggle('has-unread', hasUnread);
+    if (hasUnread) {
+      this.gearBadgeEl.textContent = `+${snapshot.unreadLootCount}`;
+      this.gearBadgeEl.classList.remove('is-hidden');
+    } else if (snapshot.bagCount > 0) {
+      this.gearBadgeEl.textContent = `${snapshot.bagCount}`;
+      this.gearBadgeEl.classList.remove('is-hidden');
+    } else {
+      this.gearBadgeEl.classList.add('is-hidden');
+    }
 
     this.defeatBannerEl.classList.toggle('is-hidden', snapshot.alive);
 
@@ -520,10 +548,18 @@ export class HudController {
       }
     }
 
-    // Energy cell ground drops
-    ctx.fillStyle = '#00f0ff';
+    // Energy cell & rarity-colored gear drops on minimap
     for (const p of snapshot.pickups) {
-      ctx.fillRect(mapX(p.worldX) - 1.5, mapY(p.worldZ) - 1.5, 3, 3);
+      const mx = mapX(p.worldX);
+      const my = mapY(p.worldZ);
+      if (p.kind === 'gear' && p.rarity) {
+        ctx.fillStyle = RARITY_COLORS[p.rarity];
+        const sz = p.rarity === 'iconic' || p.rarity === 'rare' ? 4.5 : 3.2;
+        ctx.fillRect(mx - sz * 0.5, my - sz * 0.5, sz, sz);
+      } else {
+        ctx.fillStyle = '#00f0ff';
+        ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
+      }
     }
 
     // Forest Stalker blips (Rare Alpha in gold diamond!)
@@ -619,9 +655,29 @@ export class HudController {
       seen.add(p.id);
       let el = this.lootTagEls.get(p.id);
       if (!el) {
-        el = document.createElement('div');
-        el.className = 'loot-ground-tag';
-        el.textContent = p.label;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const rarityCls = p.kind === 'gear' && p.rarity ? `loot-${p.rarity}` : 'loot-cell';
+        btn.className = `loot-ground-tag ${rarityCls}`;
+        if (p.kind === 'gear' && p.slotLabel) {
+          const slotSpan = document.createElement('span');
+          slotSpan.className = 'loot-tag-slot';
+          slotSpan.textContent = p.slotLabel;
+          btn.appendChild(slotSpan);
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = p.label;
+          btn.appendChild(nameSpan);
+        } else {
+          btn.textContent = p.label;
+        }
+        btn.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+        });
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.callbacks.onPickupLoot(p.id);
+        });
+        el = btn;
         this.worldOverlay.appendChild(el);
         this.lootTagEls.set(p.id, el);
       }

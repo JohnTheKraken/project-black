@@ -441,6 +441,59 @@ export class SoundEngine {
     osc.stop(now + 0.16);
   }
 
+  /** Minimal Path of Exile-style drop chime scaled subtly by rarity. */
+  public playLootDrop(rarity: 'common' | 'magic' | 'rare' | 'iconic'): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+
+    const notes =
+      rarity === 'iconic'
+        ? [523.25, 659.25, 1046.5]
+        : rarity === 'rare'
+          ? [587.33, 880]
+          : rarity === 'magic'
+            ? [660]
+            : [440];
+
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.065;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = rarity === 'iconic' || rarity === 'rare' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(rarity === 'iconic' ? 0.22 : 0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (rarity === 'iconic' ? 0.34 : 0.16));
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  /** Crisp magnetic cyber-lock click when equipping or salvaging gear. */
+  public playEquip(): void {
+    this.unlock();
+    if (!this.ctx || !this.uiGain) return;
+    const now = this.ctx.currentTime;
+
+    [380, 640].forEach((freq, idx) => {
+      if (!this.ctx || !this.uiGain) return;
+      const t = now + idx * 0.035;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      osc.connect(gain);
+      gain.connect(this.uiGain);
+      osc.start(t);
+      osc.stop(t + 0.07);
+    });
+  }
+
   public playUiClick(): void {
     this.unlock();
     if (!this.ctx || !this.uiGain) return;

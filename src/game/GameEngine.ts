@@ -7,7 +7,6 @@ import {
   distance2D,
   DROP_POD_POS,
   isTargetInArc,
-  MAX_PISTOL_CHARGE,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
   POD_RECHARGE_RADIUS,
@@ -26,6 +25,21 @@ import {
   type Vec2,
 } from './entities';
 import { createForestWorld, type ForestWorld } from './forestWorld';
+import {
+  computeCharacterStats,
+  computeItemPower,
+  createStarterEquipment,
+  GEAR_SLOTS,
+  MAX_BACKPACK_SLOTS,
+  RARITY_COLORS,
+  rollMonsterLootDrop,
+  SLOT_LABELS,
+  type CharacterStats,
+  type EquippedGear,
+  type GearItem,
+  type GearSlot,
+  type InventorySnapshot,
+} from './items';
 import {
   createPlayerRig,
   createStalkerRig,
@@ -69,12 +83,14 @@ interface LaserProjectile {
   hitIds: Set<number>;
 }
 
-interface EnergyCellPickup {
+interface GroundPickup {
   id: number;
+  kind: 'cell' | 'gear';
   mesh: THREE.Group;
   x: number;
   z: number;
-  chargeAmount: number;
+  chargeAmount?: number;
+  item?: GearItem;
   age: number;
 }
 
@@ -94,6 +110,7 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudStateSnapshot) => void;
   onFloatingNumber: (event: FloatingNumberEvent) => void;
   onSettingsChange?: (settings: GameSettings) => void;
+  onInventoryChange?: (snapshot: InventorySnapshot) => void;
 }
 
 export class GameEngine {
@@ -119,15 +136,22 @@ export class GameEngine {
   private moveMarker: THREE.Mesh;
   private moveMarkerTimer = 0;
 
+  // Player gear & derived live stats
+  private equipped: EquippedGear = createStarterEquipment();
+  private backpack: GearItem[] = [];
+  private scrap = 0;
+  private unreadLootCount = 0;
+  private computedStats: CharacterStats = computeCharacterStats(this.equipped);
+
   // Player state
   private playerPos: Vec2 = { x: PLAYER_SPAWN.x, z: PLAYER_SPAWN.z };
   private playerFacing = Math.PI; // Facing north up the forest trail
-  private playerHp = 100;
-  private readonly playerMaxHp = 100;
-  private playerEnergy = 100;
-  private readonly playerMaxEnergy = 100;
-  private pistolCharge = MAX_PISTOL_CHARGE;
-  private readonly pistolMaxCharge = MAX_PISTOL_CHARGE;
+  private playerHp = this.computedStats.maxHp;
+  private playerMaxHp = this.computedStats.maxHp;
+  private playerEnergy = this.computedStats.maxEnergy;
+  private playerMaxEnergy = this.computedStats.maxEnergy;
+  private pistolCharge = this.computedStats.pistolMaxCharge;
+  private pistolMaxCharge = this.computedStats.pistolMaxCharge;
   private activeWeapon: 'pistol' | 'blade' = 'pistol';
   private podRechargeTimer = 0;
   private emptyClickNoticeCooldown = 0;
@@ -180,7 +204,7 @@ export class GameEngine {
   // World entities
   private stalkers: StalkerRuntime[] = [];
   private projectiles: LaserProjectile[] = [];
-  private pickups: EnergyCellPickup[] = [];
+  private pickups: GroundPickup[] = [];
   private effects: TransientEffect[] = [];
   private nextEntityId = 1;
   private nextFloatId = 1;
@@ -348,6 +372,141 @@ export class GameEngine {
 
   public getObstacles() {
     return this.world.obstacles;
+  }
+
+  public getInventorySnapshot(): InventorySnapshot {
+    return {
+      equipped: { ...this.equipped },
+      backpack: [...this.backpack],
+      maxBackpack: MAX_BACKPACK_SLOTS,
+      scrap: this.scrap,
+      stats: { ...this.computedStats },
+    };
+  }
+
+  public clearUnreadLoot(): void {
+    this.unreadLootCount = 0;
+    this.emitHud();
+  }
+
+  private recalculateGearStats(): void {
+    const prevMaxHp = this.playerMaxHp;
+    const prevMaxEnergy = this.playerMaxEnergy;
+    this.computedStats = computeCharacterStats(this.equipped);
+    this.playerMaxHp = this.computedStats.maxHp;
+    this.playerMaxEnergy = this.computedStats.maxEnergy;
+    this.pistolMaxCharge = this.computedStats.pistolMaxCharge;
+
+    // Scale current vitals cleanly when gear increases max pools
+    if (this.playerMaxHp > prevMaxHp) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + (this.playerMaxHp - prevMaxHp));
+    } else {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp);
+    }
+    if (this.playerMaxEnergy > prevMaxEnergy) {
+      this.playerEnergy = Math.min(
+        this.playerMaxEnergy,
+        this.playerEnergy + (this.playerMaxEnergy - prevMaxEnergy),
+      );
+    } else {
+      this.playerEnergy = Math.min(this.playerMaxEnergy, this.playerEnergy);
+    }
+    this.pistolCharge = Math.min(this.pistolMaxCharge, this.pistolCharge);
+
+    this.callbacks.onInventoryChange?.(this.getInventorySnapshot());
+    this.emitHud();
+  }
+
+  public equipFromBackpack(itemId: string): void {
+    const idx = this.backpack.findIndex((i) => i.id === itemId);
+    if (idx < 0) return;
+    const nextItem = this.backpack[idx];
+    const current = this.equipped[nextItem.slot];
+
+    this.backpack.splice(idx, 1);
+    if (current) {
+      this.backpack.push(current);
+    }
+    this.equipped[nextItem.slot] = nextItem;
+    this.sound.playEquip();
+    this.recalculateGearStats();
+  }
+
+  public unequipSlot(slot: GearSlot): void {
+    const current = this.equipped[slot];
+    if (!current || this.backpack.length >= MAX_BACKPACK_SLOTS) return;
+    this.equipped[slot] = null;
+    this.backpack.push(current);
+    this.sound.playEquip();
+    this.recalculateGearStats();
+  }
+
+  public salvageFromBackpack(itemId: string): void {
+    const idx = this.backpack.findIndex((i) => i.id === itemId);
+    if (idx < 0) return;
+    const [removed] = this.backpack.splice(idx, 1);
+    const yieldMap = { common: 6, magic: 14, rare: 30, iconic: 65 } as const;
+    this.scrap += yieldMap[removed.rarity];
+    this.pistolCharge = Math.min(this.pistolMaxCharge, this.pistolCharge + 2);
+    this.sound.playEquip();
+    this.callbacks.onInventoryChange?.(this.getInventorySnapshot());
+    this.emitHud();
+  }
+
+  public equipBestGear(): void {
+    let changed = false;
+    for (const slot of GEAR_SLOTS) {
+      let bestIdx = -1;
+      let bestPower = computeItemPower(this.equipped[slot]);
+      this.backpack.forEach((item, idx) => {
+        if (item.slot !== slot) return;
+        const p = computeItemPower(item);
+        if (p > bestPower) {
+          bestPower = p;
+          bestIdx = idx;
+        }
+      });
+      if (bestIdx >= 0) {
+        const nextItem = this.backpack.splice(bestIdx, 1)[0];
+        const prev = this.equipped[slot];
+        if (prev) this.backpack.push(prev);
+        this.equipped[slot] = nextItem;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.sound.playEquip();
+      this.recalculateGearStats();
+    }
+  }
+
+  public salvageCommons(): void {
+    const before = this.backpack.length;
+    const kept: GearItem[] = [];
+    let gainedScrap = 0;
+    let gainedCells = 0;
+    for (const item of this.backpack) {
+      if (item.rarity === 'common') {
+        gainedScrap += 6;
+        gainedCells += 1;
+      } else {
+        kept.push(item);
+      }
+    }
+    if (kept.length !== before) {
+      this.backpack = kept;
+      this.scrap += gainedScrap;
+      this.pistolCharge = Math.min(this.pistolMaxCharge, this.pistolCharge + gainedCells);
+      this.sound.playEquip();
+      this.callbacks.onInventoryChange?.(this.getInventorySnapshot());
+      this.emitHud();
+    }
+  }
+
+  public pickupLootById(pickupId: number): void {
+    const idx = this.pickups.findIndex((p) => p.id === pickupId);
+    if (idx < 0) return;
+    this.collectPickupAtIndex(idx);
   }
 
   public applySettings(next: GameSettings): void {
@@ -914,8 +1073,11 @@ export class GameEngine {
       this.world.obstacles,
     );
 
-    const baseDamage = stage === 2 ? 42 : 28;
-    const critChance = stage === 2 ? 0.32 : 0.2;
+    const baseDamage =
+      stage === 2
+        ? Math.round(this.computedStats.bladeDamage * 1.48)
+        : this.computedStats.bladeDamage;
+    const critChance = Math.min(0.85, this.computedStats.critChance + (stage === 2 ? 0.12 : 0));
     const cleaveRange = stage === 2 ? 3.55 : 3.25;
     let landedHit = false;
 
@@ -954,10 +1116,12 @@ export class GameEngine {
     this.spawnRingEffect(this.playerPos.x, this.playerPos.z, 0xff7718, 4.7, 0.38);
     this.spawnRingEffect(this.playerPos.x, this.playerPos.z, 0xfcee0a, 3.4, 0.28);
 
+    const cycloneDamage = Math.round(this.computedStats.bladeDamage * 1.65);
+    const cycloneCrit = Math.min(0.85, this.computedStats.critChance + 0.08);
     let hits = 0;
     for (const s of [...this.stalkers]) {
       if (distance2D(this.playerPos, s) <= 4.75) {
-        const roll = rollDamage(48, 0.26);
+        const roll = rollDamage(cycloneDamage, cycloneCrit);
         this.damageStalker(s, roll.amount, roll.isCrit, 8.2, 'blade');
         hits += 1;
       }
@@ -1010,6 +1174,8 @@ export class GameEngine {
     const segDx = cur.x - startX;
     const segDz = cur.z - startZ;
     const segLenSq = Math.max(0.001, segDx * segDx + segDz * segDz);
+    const lungeDamage = Math.round(this.computedStats.bladeDamage * 1.9);
+    const lungeCrit = Math.min(0.85, this.computedStats.critChance + 0.16);
 
     for (const s of [...this.stalkers]) {
       const t = Math.max(
@@ -1019,7 +1185,7 @@ export class GameEngine {
       const cx = startX + segDx * t;
       const cz = startZ + segDz * t;
       if (Math.hypot(s.x - cx, s.z - cz) <= 1.75) {
-        const roll = rollDamage(56, 0.36);
+        const roll = rollDamage(lungeDamage, lungeCrit);
         this.damageStalker(s, roll.amount, roll.isCrit, 5.4, 'blade');
       }
     }
@@ -1136,6 +1302,29 @@ export class GameEngine {
       this.spawnEnergyCellPickup(stalker.x, stalker.z, stalker.rarity === 'rare' ? 5 : 3);
     }
 
+    // Roll Path of Exile / Cyberpunk gear drops from defeated monsters
+    const gearDrops: GearItem[] = [];
+    if (stalker.rarity === 'rare') {
+      gearDrops.push(rollMonsterLootDrop(stalker.level, 'rare'));
+      gearDrops.push(rollMonsterLootDrop(stalker.level, 'rare'));
+    } else if (Math.random() < 0.78) {
+      gearDrops.push(rollMonsterLootDrop(stalker.level, 'normal'));
+    }
+
+    gearDrops.forEach((item, idx) => {
+      const spreadAngle = Math.random() * Math.PI * 2 + idx * Math.PI;
+      const spreadDist = 0.75 + idx * 0.55;
+      const dropPos = resolveWorldObstacles(
+        {
+          x: stalker.x + Math.cos(spreadAngle) * spreadDist,
+          z: stalker.z + Math.sin(spreadAngle) * spreadDist,
+        },
+        0.5,
+        this.world.obstacles,
+      );
+      this.spawnGearPickup(dropPos.x, dropPos.z, item);
+    });
+
     this.sound.playStalkerDeath();
     this.spawnDeathShatter(stalker.x, stalker.z, stalker.rarity === 'rare');
     this.addCameraShake(stalker.rarity === 'rare' ? 0.3 : 0.18);
@@ -1170,6 +1359,7 @@ export class GameEngine {
 
     this.pickups.push({
       id: this.nextEntityId++,
+      kind: 'cell',
       mesh: group,
       x,
       z,
@@ -1178,14 +1368,81 @@ export class GameEngine {
     });
   }
 
+  private spawnGearPickup(x: number, z: number, item: GearItem): void {
+    const color = new THREE.Color(RARITY_COLORS[item.rarity]);
+    const group = new THREE.Group();
+
+    // Stylized floating gear data-case / cyber-module
+    const crateMat = new THREE.MeshStandardMaterial({
+      color: 0x161f29,
+      metalness: 0.62,
+      roughness: 0.32,
+      emissive: color,
+      emissiveIntensity: item.rarity === 'iconic' ? 0.65 : item.rarity === 'rare' ? 0.45 : 0.25,
+    });
+    const crate = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), crateMat);
+    crate.scale.set(1.15, 0.85, 1.15);
+    crate.position.y = 0.48;
+    group.add(crate);
+
+    // Ground rarity halo
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.54, 24),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: item.rarity === 'common' ? 0.48 : 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.05;
+    group.add(ring);
+
+    // Path of Exile vertical rarity loot beam
+    const beamHeight =
+      item.rarity === 'iconic' ? 6.2 : item.rarity === 'rare' ? 4.8 : item.rarity === 'magic' ? 2.6 : 1.1;
+    const beamRadius = item.rarity === 'iconic' ? 0.2 : item.rarity === 'rare' ? 0.16 : 0.11;
+    const beamOpacity =
+      item.rarity === 'iconic' ? 0.34 : item.rarity === 'rare' ? 0.26 : item.rarity === 'magic' ? 0.18 : 0.1;
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(beamRadius * 0.55, beamRadius, beamHeight, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: beamOpacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    beam.position.y = beamHeight * 0.5 + 0.04;
+    group.add(beam);
+
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+    this.sound.playLootDrop(item.rarity);
+
+    this.pickups.push({
+      id: this.nextEntityId++,
+      kind: 'gear',
+      mesh: group,
+      x,
+      z,
+      item,
+      age: 0,
+    });
+  }
+
   private damagePlayer(amount: number): void {
     if (!this.playerAlive || this.playerInvulnTimer > 0) return;
 
-    this.playerHp = Math.max(0, this.playerHp - amount);
+    const mitigated = Math.max(1, Math.round(amount * (1 - this.computedStats.damageReduction)));
+    this.playerHp = Math.max(0, this.playerHp - mitigated);
     this.playerHitFlash = this.settings.hitFlash ? 0.15 : 0;
     this.sound.playPlayerHit();
     this.addCameraShake(0.25);
-    this.emitFloatingNumber(this.playerPos.x, 2.2, this.playerPos.z, `-${amount}`, 'player-hit');
+    this.emitFloatingNumber(this.playerPos.x, 2.2, this.playerPos.z, `-${mitigated}`, 'player-hit');
 
     if (this.playerHp <= 0) {
       this.playerAlive = false;
@@ -1313,7 +1570,7 @@ export class GameEngine {
     }
 
     let moving = false;
-    const moveSpeed = 8.6;
+    const moveSpeed = this.computedStats.moveSpeed;
 
     if (this.playerDashTimer > 0) {
       this.playerDashTimer -= dt;
@@ -1540,26 +1797,63 @@ export class GameEngine {
       p.age += dt;
       const crystal = p.mesh.children[0];
       if (crystal) {
-        crystal.rotation.y += dt * 2.4;
-        crystal.position.y = 0.42 + Math.sin(this.elapsedTime * 3.2 + p.id) * 0.08;
+        crystal.rotation.y += dt * (p.kind === 'gear' ? 1.9 : 2.4);
+        crystal.position.y = (p.kind === 'gear' ? 0.48 : 0.42) + Math.sin(this.elapsedTime * 3.2 + p.id) * 0.08;
       }
 
-      if (this.playerAlive && distance2D(this.playerPos, p) <= 1.75) {
-        const added = Math.min(this.pistolMaxCharge - this.pistolCharge, p.chargeAmount);
-        this.pistolCharge = Math.min(this.pistolMaxCharge, this.pistolCharge + p.chargeAmount);
-        this.sound.playCellRecharge();
-        this.spawnRingEffect(p.x, p.z, 0x00f0ff, 1.5, 0.25);
-        this.emitFloatingNumber(
-          this.playerPos.x,
-          2.25,
-          this.playerPos.z,
-          added > 0 ? `+${added} PISTOL CHARGE` : 'CHARGE FULL',
-          'charge',
-        );
-        this.scene.remove(p.mesh);
-        this.pickups.splice(i, 1);
-        this.emitHud();
+      if (this.playerAlive && distance2D(this.playerPos, p) <= 1.8) {
+        this.collectPickupAtIndex(i);
       }
+    }
+  }
+
+  private collectPickupAtIndex(index: number): void {
+    const p = this.pickups[index];
+    if (!p) return;
+
+    if (p.kind === 'cell') {
+      const amount = p.chargeAmount ?? 3;
+      const added = Math.min(this.pistolMaxCharge - this.pistolCharge, amount);
+      this.pistolCharge = Math.min(this.pistolMaxCharge, this.pistolCharge + amount);
+      this.sound.playCellRecharge();
+      this.spawnRingEffect(p.x, p.z, 0x00f0ff, 1.5, 0.25);
+      this.emitFloatingNumber(
+        this.playerPos.x,
+        2.25,
+        this.playerPos.z,
+        added > 0 ? `+${added} PISTOL CHARGE` : 'CHARGE FULL',
+        'charge',
+      );
+      this.scene.remove(p.mesh);
+      this.pickups.splice(index, 1);
+      this.emitHud();
+      return;
+    }
+
+    if (p.item) {
+      if (this.backpack.length >= MAX_BACKPACK_SLOTS) {
+        if (this.emptyClickNoticeCooldown <= 0) {
+          this.emptyClickNoticeCooldown = 1.4;
+          this.emitFloatingNumber(this.playerPos.x, 2.35, this.playerPos.z, 'BACKPACK FULL [I]', 'status');
+        }
+        return;
+      }
+      this.backpack.push(p.item);
+      this.unreadLootCount += 1;
+      const hex = new THREE.Color(RARITY_COLORS[p.item.rarity]).getHex();
+      this.sound.playEquip();
+      this.spawnRingEffect(p.x, p.z, hex, 1.75, 0.28);
+      this.emitFloatingNumber(
+        this.playerPos.x,
+        2.3,
+        this.playerPos.z,
+        `+ ${p.item.name.toUpperCase()}`,
+        p.item.rarity === 'rare' || p.item.rarity === 'iconic' ? 'crit' : 'status',
+      );
+      this.scene.remove(p.mesh);
+      this.pickups.splice(index, 1);
+      this.callbacks.onInventoryChange?.(this.getInventorySnapshot());
+      this.emitHud();
     }
   }
 
@@ -1781,7 +2075,10 @@ export class GameEngine {
           const hitRadius = (s.rarity === 'rare' ? 1.05 : 0.8) + 0.35;
           if (distance2D(p, s) <= hitRadius) {
             p.hitIds.add(s.id);
-            const roll = rollDamage(34, 0.28);
+            const roll = rollDamage(
+              this.computedStats.pistolDamage,
+              Math.min(0.85, this.computedStats.critChance + 0.08),
+            );
             this.damageStalker(s, roll.amount, roll.isCrit, 2.8, 'pistol');
             hitWall = true; // Crisp single-target laser impact
             break;
@@ -2113,10 +2410,16 @@ export class GameEngine {
     });
 
     const pickups: LootPickupSnapshot[] = this.pickups.map((p) => {
-      const pos = this.projectWorldToScreen(p.x, 0.9, p.z);
+      const pos = this.projectWorldToScreen(p.x, p.kind === 'gear' ? 1.15 : 0.85, p.z);
       return {
         id: p.id,
-        label: `ENERGY CELL +${p.chargeAmount}`,
+        kind: p.kind,
+        label:
+          p.kind === 'cell'
+            ? `ENERGY CELL +${p.chargeAmount ?? 0}`
+            : (p.item?.name.toUpperCase() ?? 'CYBER GEAR'),
+        rarity: p.item?.rarity,
+        slotLabel: p.item ? SLOT_LABELS[p.item.slot] : undefined,
         worldX: p.x,
         worldZ: p.z,
         screenX: pos.x,
@@ -2142,6 +2445,8 @@ export class GameEngine {
       activeWeapon: this.activeWeapon,
       nearDropPod: distance2D(this.playerPos, DROP_POD_POS) <= POD_RECHARGE_RADIUS,
       alive: this.playerAlive,
+      bagCount: this.backpack.length,
+      unreadLootCount: this.unreadLootCount,
       playerX: this.playerPos.x,
       playerZ: this.playerPos.z,
       playerFacing: this.playerFacing,

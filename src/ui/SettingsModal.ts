@@ -320,6 +320,7 @@ export class SettingsModal {
           <div><kbd>E</kbd><span>Blink Cleave (Dash-Slice)</span></div>
           <div><kbd>SPACE</kbd><span>Thruster Dash (i-Frames)</span></div>
           <div><kbd>1 / 2</kbd><span>Life Flask / Neural Flask</span></div>
+          <div><kbd>I / C</kbd><span>Character &amp; Gear Screen</span></div>
           <div><kbd>TAB / R</kbd><span>Minimap / Reset Dropzone</span></div>
         </div>
       </div>
