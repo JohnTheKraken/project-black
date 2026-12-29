@@ -1,17 +1,34 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import chromeSkeletonUrl from '../assets/models/chrome_skeleton.glb';
+import cyberPineUrl from '../assets/models/cyber_pine.glb';
+import cyberRunnerUrl from '../assets/models/cyber_runner.glb';
+import dropPodUrl from '../assets/models/drop_pod.glb';
+import frontierBeaconUrl from '../assets/models/frontier_beacon.glb';
+import mossRockUrl from '../assets/models/moss_rock.glb';
+import stalkerUrl from '../assets/models/stalker.glb';
 
-export type ModelAssetId = 'chrome_skeleton';
+export type ModelAssetId =
+  | 'cyber_runner'
+  | 'stalker'
+  | 'drop_pod'
+  | 'cyber_pine'
+  | 'moss_rock'
+  | 'frontier_beacon';
 
 const MODEL_URLS: Record<ModelAssetId, string> = {
-  chrome_skeleton: chromeSkeletonUrl,
+  cyber_runner: cyberRunnerUrl,
+  stalker: stalkerUrl,
+  drop_pod: dropPodUrl,
+  cyber_pine: cyberPineUrl,
+  moss_rock: mossRockUrl,
+  frontier_beacon: frontierBeaconUrl,
 };
 
 /**
  * Reusable glTF 2.0 / GLB asset registry for Project Black.
- * Preloads Blender-exported .glb models once and creates lightweight
- * deep-cloned instances with independent materials for per-entity VFX.
+ * Loads all Blender-exported Area 1 models once (using pure-memory parseAsync
+ * for embedded data-URI bundles) and returns clean instances with optional
+ * per-instance material cloning for combat hit-flash VFX.
  */
 export class AssetLoader {
   private readonly loader = new GLTFLoader();
@@ -74,11 +91,7 @@ export class AssetLoader {
     return this.templates.has(id);
   }
 
-  /**
-   * Returns a fresh clone of a preloaded GLB model with cloned StandardMaterials
-   * so per-enemy hit-flash and status tinting never affect other instances.
-   */
-  public instantiate(id: ModelAssetId): THREE.Group | null {
+  public instantiate(id: ModelAssetId, cloneMaterials = true): THREE.Group | null {
     const template = this.templates.get(id);
     if (!template) return null;
 
@@ -90,6 +103,7 @@ export class AssetLoader {
       obj.castShadow = true;
       obj.receiveShadow = true;
 
+      if (!cloneMaterials) return;
       if (Array.isArray(obj.material)) {
         obj.material = obj.material.map((m) => this.cloneMaterialCached(m, clonedMats));
       } else if (obj.material) {

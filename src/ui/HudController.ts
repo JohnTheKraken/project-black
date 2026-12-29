@@ -1,27 +1,30 @@
 import type { GameSettings } from '../config/settings';
 import {
   SKILLS,
+  WORLD_HALF_SIZE,
   type FloatingNumberEvent,
   type HudStateSnapshot,
+  type ObstacleCircle,
   type SkillId,
 } from '../game/entities';
 
 export interface HudCallbacks {
-  onSpawnSkeleton: () => void;
-  onResetPlayer: () => void;
-  onClearEnemies: () => void;
+  onSpawnPack: () => void;
+  onResetZone: () => void;
+  onRespawnAtPod: () => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onToggleHints: () => void;
   onTriggerSkill: (skillId: SkillId) => void;
   onUseFlask: (kind: 'hp' | 'energy') => void;
+  getObstacles: () => readonly ObstacleCircle[];
   projectWorldToScreen: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean };
 }
 
 const SKILL_ICONS: Record<SkillId, string> = {
-  slash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 5L5 19"/><path d="M14 4l6 1-1 6"/><path d="M7 13l4 4"/></svg>`,
-  rail: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h14"/><path d="M14 7l7 5-7 5"/><path d="M5 8l3 4-3 4"/></svg>`,
-  nova: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="4 3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>`,
+  blade: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 4L6 18"/><path d="M15 3l6 1-1 6"/><path d="M4 16l4 4"/><path d="M3 21l3-3"/></svg>`,
+  pistol: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9h14l3 2-3 2H9l-2 5H4l2-5H3V9z"/><path d="M19 11h3"/></svg>`,
+  cyclone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><circle cx="12" cy="12" r="3"/></svg>`,
   lunge: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17l7-7 3 3 6-6"/><path d="M15 7h5v5"/></svg>`,
   dash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h11"/><path d="M11 6l6 6-6 6"/><path d="M4 7h4M4 17h4"/></svg>`,
 };
@@ -32,8 +35,10 @@ export class HudController {
   private readonly callbacks: HudCallbacks;
   private settings: GameSettings;
   private enemyBarEls = new Map<number, HTMLElement>();
+  private lootTagEls = new Map<number, HTMLElement>();
+  private minimapVisible = true;
 
-  // Cached DOM references
+  // Cached DOM refs
   private hpFillEl!: HTMLElement;
   private hpTextEl!: HTMLElement;
   private energyFillEl!: HTMLElement;
@@ -42,8 +47,12 @@ export class HudController {
   private defeatedCountEl!: HTMLElement;
   private dpsValueEl!: HTMLElement;
   private fpsPillEl!: HTMLElement;
+  private chargePipsEl!: HTMLElement;
+  private chargeTextEl!: HTMLElement;
+  private chargeStatusEl!: HTMLElement;
   private targetPlateEl!: HTMLElement;
   private targetNameEl!: HTMLElement;
+  private targetModEl!: HTMLElement;
   private targetStatusEl!: HTMLElement;
   private targetFillEl!: HTMLElement;
   private targetHpTextEl!: HTMLElement;
@@ -51,6 +60,8 @@ export class HudController {
   private controlsModeEl!: HTMLElement;
   private muteBtnEl!: HTMLButtonElement;
   private defeatBannerEl!: HTMLElement;
+  private minimapWrapEl!: HTMLElement;
+  private minimapCtx!: CanvasRenderingContext2D | null;
 
   constructor(
     hudRoot: HTMLElement,
@@ -68,28 +79,31 @@ export class HudController {
   }
 
   private mountMarkup(): void {
-    const skillOrder: SkillId[] = ['slash', 'rail', 'nova', 'lunge', 'dash'];
+    const skillOrder: SkillId[] = ['blade', 'pistol', 'cyclone', 'lunge', 'dash'];
 
     this.hudRoot.innerHTML = `
-      <!-- Top-Left Testing Room Control Deck -->
-      <aside class="hud-deck" aria-label="Testing Room Controls">
+      <!-- Top-Left Area Telemetry & Weapon Charge Deck -->
+      <aside class="hud-deck" aria-label="Zone Controls and Weapon Telemetry">
         <div class="deck-header">
           <span class="deck-tag">PROJECT BLACK</span>
-          <span class="deck-room">SIM ROOM // 01</span>
+          <span class="deck-room">AREA 01 // DROPZONE</span>
         </div>
 
-        <button type="button" class="btn-spawn" id="btn-spawn-skeleton">
-          <span class="btn-spawn-icon" aria-hidden="true">+</span>
-          <span class="btn-spawn-label">SPAWN SKELETON</span>
-          <kbd class="btn-hotkey">T</kbd>
-        </button>
+        <div class="charge-panel" id="charge-panel">
+          <div class="charge-head">
+            <span class="charge-label">LASER PISTOL CHARGE</span>
+            <span class="charge-readout" id="charge-text">10 / 10</span>
+          </div>
+          <div class="charge-pips" id="charge-pips"></div>
+          <div class="charge-status" id="charge-status">READY // BLADE ON BACK</div>
+        </div>
 
         <div class="deck-sub-actions">
-          <button type="button" class="btn-deck-mini" id="btn-reset-player" title="Return to Player Spawn Pad with full vitals">
-            RESET SPAWN <kbd>R</kbd>
+          <button type="button" class="btn-deck-mini btn-accent-ghost" id="btn-spawn-pack" title="Spawn another Stalker pack ahead [T]">
+            + SPAWN PACK <kbd>T</kbd>
           </button>
-          <button type="button" class="btn-deck-mini btn-danger-ghost" id="btn-clear-room" title="Remove all spawned hostiles">
-            CLEAR ROOM
+          <button type="button" class="btn-deck-mini" id="btn-reset-zone" title="Reset Area 1 and redeploy at Drop Pod [R]">
+            RESET ZONE <kbd>R</kbd>
           </button>
         </div>
 
@@ -99,7 +113,7 @@ export class HudController {
             <span class="tele-val" id="tele-active">0</span>
           </div>
           <div class="tele-cell">
-            <span class="tele-label">DEFEATED</span>
+            <span class="tele-label">SLAIN</span>
             <span class="tele-val" id="tele-defeated">0</span>
           </div>
           <div class="tele-cell">
@@ -113,29 +127,43 @@ export class HudController {
         </div>
       </aside>
 
-      <!-- Top-Center Diablo 3 / PoE Target Nameplate -->
+      <!-- Top-Center Path of Exile Target Nameplate -->
       <section class="target-plate is-hidden" id="target-plate" aria-live="polite">
         <div class="target-header">
-          <span class="target-name" id="target-name">CHROME SKELETON</span>
+          <span class="target-name" id="target-name">MYCELIAL STALKER</span>
           <span class="target-status" id="target-status">HOSTILE</span>
         </div>
+        <div class="target-mod is-hidden" id="target-mod"></div>
         <div class="target-bar-track">
           <div class="target-bar-fill" id="target-fill"></div>
-          <span class="target-hp-text" id="target-hp-text">120 / 120</span>
+          <span class="target-hp-text" id="target-hp-text">95 / 95</span>
         </div>
       </section>
 
-      <!-- Top-Right Quick Utility Actions -->
-      <div class="hud-top-right">
-        <button type="button" class="btn-utility" id="btn-quick-mute" title="Mute / Unmute Audio" aria-label="Toggle Mute">
-          <span class="mute-icon">VOL</span>
-        </button>
-        <button type="button" class="btn-utility" id="btn-toggle-hints" title="Toggle Controls Legend">
-          CONTROLS
-        </button>
-        <button type="button" class="btn-utility btn-settings-trigger" id="btn-open-settings" title="Open Settings (ESC)">
-          SETTINGS <kbd>ESC</kbd>
-        </button>
+      <!-- Top-Right Utility Bar + Path of Exile Corner Minimap -->
+      <div class="hud-top-right-col">
+        <div class="hud-top-right">
+          <button type="button" class="btn-utility" id="btn-quick-mute" title="Mute / Unmute Audio" aria-label="Toggle Mute">
+            <span class="mute-icon">VOL</span>
+          </button>
+          <button type="button" class="btn-utility" id="btn-toggle-map" title="Toggle Tactical Minimap [TAB]">
+            MAP <kbd>TAB</kbd>
+          </button>
+          <button type="button" class="btn-utility" id="btn-toggle-hints" title="Toggle Controls Legend">
+            CONTROLS
+          </button>
+          <button type="button" class="btn-utility btn-settings-trigger" id="btn-open-settings" title="Open Settings (ESC)">
+            SETTINGS <kbd>ESC</kbd>
+          </button>
+        </div>
+
+        <aside class="minimap-panel" id="minimap-panel" aria-label="Tactical Forest Minimap">
+          <div class="minimap-head">
+            <span>VERDANT DROPZONE</span>
+            <span class="minimap-coord">N ↑</span>
+          </div>
+          <canvas id="poe-minimap" width="164" height="164"></canvas>
+        </aside>
       </div>
 
       <!-- Bottom-Left Collapsible Controls Strip -->
@@ -145,42 +173,40 @@ export class HudController {
           <span class="controls-mode-badge" id="controls-mode-badge">HYBRID</span>
         </div>
         <div class="controls-list">
-          <span><kbd>LMB</kbd> Move / Slash</span>
+          <span><kbd>LMB</kbd> Move / Blade</span>
+          <span><kbd>RMB</kbd> Laser Pistol</span>
           <span><kbd>WASD</kbd> Strafe</span>
-          <span><kbd>RMB</kbd> Arc Rail</span>
-          <span><kbd>Q</kbd> Pulse Nova</span>
-          <span><kbd>E</kbd> Phase Strike</span>
+          <span><kbd>Q</kbd> Cyclone</span>
+          <span><kbd>E</kbd> Blink Cleave</span>
           <span><kbd>SPACE</kbd> Dash</span>
-          <span><kbd>1/2</kbd> Stims</span>
+          <span><kbd>1/2</kbd> Flasks</span>
+          <span><kbd>TAB</kbd> Minimap</span>
         </div>
       </aside>
 
-      <!-- Bottom-Center ARPG Action Bar (PoE / Diablo 3 Core) -->
+      <!-- Bottom-Center Path of Exile Action Bar -->
       <section class="action-bar-dock" aria-label="Combat Action Bar">
-        <!-- Left Bio-Integrity Orb -->
-        <div class="vital-orb vital-hp" title="Bio-Integrity (Health)">
+        <div class="vital-orb vital-hp" title="Bio-Integrity (Life)">
           <div class="vital-orb-inner">
             <div class="vital-fill vital-fill-hp" id="hp-fill" style="height: 100%"></div>
             <div class="vital-readout">
-              <span class="vital-label">BIO</span>
+              <span class="vital-label">LIFE</span>
               <span class="vital-value" id="hp-text">100</span>
             </div>
           </div>
         </div>
 
-        <!-- Center Flasks + Skills Rack -->
         <div class="skill-rack">
-          <!-- PoE/D3 Flasks -->
           <div class="flask-group">
-            <button type="button" class="flask-slot flask-hp" id="flask-hp" title="Nano-Stim [1]: Restores 45 Bio-Integrity. Refills on kills.">
+            <button type="button" class="flask-slot flask-hp" id="flask-hp" title="Life Flask [1]: Restores 48 Life. Refills on kills.">
               <span class="slot-key">1</span>
-              <span class="flask-label">STIM</span>
+              <span class="flask-label">LIFE</span>
               <span class="flask-pips" id="flask-hp-pips"></span>
               <span class="slot-cd-overlay" id="flask-hp-cd"></span>
             </button>
-            <button type="button" class="flask-slot flask-energy" id="flask-energy" title="Synapse Cell [2]: Restores 50 Neural RAM. Refills on kills.">
+            <button type="button" class="flask-slot flask-energy" id="flask-energy" title="Neural Flask [2]: Restores 52 RAM. Refills on kills.">
               <span class="slot-key">2</span>
-              <span class="flask-label">CELL</span>
+              <span class="flask-label">RAM</span>
               <span class="flask-pips" id="flask-energy-pips"></span>
               <span class="slot-cd-overlay" id="flask-energy-cd"></span>
             </button>
@@ -188,7 +214,6 @@ export class HudController {
 
           <div class="rack-divider" aria-hidden="true"></div>
 
-          <!-- Active Skills -->
           <div class="skill-group">
             ${skillOrder
               .map((id) => {
@@ -204,6 +229,7 @@ export class HudController {
                     <span class="slot-key">${def.keyLabel}</span>
                     <span class="skill-icon">${SKILL_ICONS[id]}</span>
                     ${def.energyCost > 0 ? `<span class="skill-cost">${def.energyCost}</span>` : ''}
+                    ${id === 'pistol' ? `<span class="pistol-badge" id="pistol-slot-charge">10</span>` : ''}
                     ${id === 'dash' ? `<span class="dash-charges" id="dash-charges">2</span>` : ''}
                     <span class="slot-cd-overlay" id="cd-${id}"></span>
                     <span class="slot-cd-text" id="cd-text-${id}"></span>
@@ -214,7 +240,6 @@ export class HudController {
           </div>
         </div>
 
-        <!-- Right Neural RAM Orb -->
         <div class="vital-orb vital-energy" title="Neural RAM (Energy)">
           <div class="vital-orb-inner">
             <div class="vital-fill vital-fill-energy" id="energy-fill" style="height: 100%"></div>
@@ -231,12 +256,11 @@ export class HudController {
         <span class="defeat-eyebrow">NEURAL LINK INTERRUPTED</span>
         <h2>FLATLINED</h2>
         <button type="button" class="btn-spawn" id="btn-respawn-banner">
-          REBOOT AT SPAWN PAD <kbd class="btn-hotkey">R</kbd>
+          REDEPLOY AT DROP POD <kbd class="btn-hotkey">R</kbd>
         </button>
       </div>
     `;
 
-    // Cache DOM refs
     this.hpFillEl = this.hudRoot.querySelector('#hp-fill')!;
     this.hpTextEl = this.hudRoot.querySelector('#hp-text')!;
     this.energyFillEl = this.hudRoot.querySelector('#energy-fill')!;
@@ -245,8 +269,12 @@ export class HudController {
     this.defeatedCountEl = this.hudRoot.querySelector('#tele-defeated')!;
     this.dpsValueEl = this.hudRoot.querySelector('#tele-dps')!;
     this.fpsPillEl = this.hudRoot.querySelector('#tele-fps-wrap')!;
+    this.chargePipsEl = this.hudRoot.querySelector('#charge-pips')!;
+    this.chargeTextEl = this.hudRoot.querySelector('#charge-text')!;
+    this.chargeStatusEl = this.hudRoot.querySelector('#charge-status')!;
     this.targetPlateEl = this.hudRoot.querySelector('#target-plate')!;
     this.targetNameEl = this.hudRoot.querySelector('#target-name')!;
+    this.targetModEl = this.hudRoot.querySelector('#target-mod')!;
     this.targetStatusEl = this.hudRoot.querySelector('#target-status')!;
     this.targetFillEl = this.hudRoot.querySelector('#target-fill')!;
     this.targetHpTextEl = this.hudRoot.querySelector('#target-hp-text')!;
@@ -254,19 +282,18 @@ export class HudController {
     this.controlsModeEl = this.hudRoot.querySelector('#controls-mode-badge')!;
     this.muteBtnEl = this.hudRoot.querySelector('#btn-quick-mute')!;
     this.defeatBannerEl = this.hudRoot.querySelector('#defeat-banner')!;
+    this.minimapWrapEl = this.hudRoot.querySelector('#minimap-panel')!;
+    const canvas = this.hudRoot.querySelector<HTMLCanvasElement>('#poe-minimap');
+    this.minimapCtx = canvas?.getContext('2d') ?? null;
 
-    // Bind button clicks
-    this.hudRoot.querySelector('#btn-spawn-skeleton')?.addEventListener('click', () => {
-      this.callbacks.onSpawnSkeleton();
+    this.hudRoot.querySelector('#btn-spawn-pack')?.addEventListener('click', () => {
+      this.callbacks.onSpawnPack();
     });
-    this.hudRoot.querySelector('#btn-reset-player')?.addEventListener('click', () => {
-      this.callbacks.onResetPlayer();
+    this.hudRoot.querySelector('#btn-reset-zone')?.addEventListener('click', () => {
+      this.callbacks.onResetZone();
     });
     this.hudRoot.querySelector('#btn-respawn-banner')?.addEventListener('click', () => {
-      this.callbacks.onResetPlayer();
-    });
-    this.hudRoot.querySelector('#btn-clear-room')?.addEventListener('click', () => {
-      this.callbacks.onClearEnemies();
+      this.callbacks.onRespawnAtPod();
     });
     this.hudRoot.querySelector('#btn-open-settings')?.addEventListener('click', () => {
       this.callbacks.onOpenSettings();
@@ -277,20 +304,26 @@ export class HudController {
     this.hudRoot.querySelector('#btn-toggle-hints')?.addEventListener('click', () => {
       this.callbacks.onToggleHints();
     });
-
+    this.hudRoot.querySelector('#btn-toggle-map')?.addEventListener('click', () => {
+      this.toggleMinimap();
+    });
     this.hudRoot.querySelector('#flask-hp')?.addEventListener('click', () => {
       this.callbacks.onUseFlask('hp');
     });
     this.hudRoot.querySelector('#flask-energy')?.addEventListener('click', () => {
       this.callbacks.onUseFlask('energy');
     });
-
     this.hudRoot.querySelectorAll<HTMLButtonElement>('.skill-slot').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.skill as SkillId | undefined;
         if (id) this.callbacks.onTriggerSkill(id);
       });
     });
+  }
+
+  public toggleMinimap(): void {
+    this.minimapVisible = !this.minimapVisible;
+    this.minimapWrapEl.classList.toggle('is-hidden', !this.minimapVisible);
   }
 
   public applySettings(next: GameSettings): void {
@@ -313,17 +346,58 @@ export class HudController {
 
     this.muteBtnEl.classList.toggle('is-muted', next.muted);
     const muteIcon = this.muteBtnEl.querySelector('.mute-icon');
-    if (muteIcon) muteIcon.textContent = next.muted ? 'MUTED' : `VOL ${Math.round(next.masterVolume * 100)}%`;
+    if (muteIcon) {
+      muteIcon.textContent = next.muted ? 'MUTED' : `VOL ${Math.round(next.masterVolume * 100)}%`;
+    }
   }
 
   public update(snapshot: HudStateSnapshot): void {
-    // Vitals
     const hpPct = Math.max(0, Math.min(100, (snapshot.hp / snapshot.maxHp) * 100));
     const energyPct = Math.max(0, Math.min(100, (snapshot.energy / snapshot.maxEnergy) * 100));
     this.hpFillEl.style.height = `${hpPct}%`;
     this.hpTextEl.textContent = `${snapshot.hp}`;
     this.energyFillEl.style.height = `${energyPct}%`;
     this.energyTextEl.textContent = `${snapshot.energy}`;
+
+    // Laser Pistol Charge Bar
+    this.chargeTextEl.textContent = `${snapshot.pistolCharge} / ${snapshot.pistolMaxCharge}`;
+    const isDepleted = snapshot.pistolCharge === 0;
+    const isLow = snapshot.pistolCharge > 0 && snapshot.pistolCharge <= 3;
+
+    let pipHtml = '';
+    for (let i = 0; i < snapshot.pistolMaxCharge; i++) {
+      const filled = i < snapshot.pistolCharge;
+      const cls = filled ? (isLow ? 'c-pip is-low' : 'c-pip is-full') : 'c-pip';
+      pipHtml += `<span class="${cls}"></span>`;
+    }
+    this.chargePipsEl.innerHTML = pipHtml;
+
+    if (snapshot.nearDropPod && snapshot.pistolCharge < snapshot.pistolMaxCharge) {
+      this.chargeStatusEl.textContent = 'DROP POD DOCK // RECHARGING CELLS';
+      this.chargeStatusEl.className = 'charge-status is-recharging';
+    } else if (isDepleted) {
+      this.chargeStatusEl.textContent = 'DEPLETED // CLEAVE WITH BLADE TO RECHARGE';
+      this.chargeStatusEl.className = 'charge-status is-empty';
+    } else if (snapshot.activeWeapon === 'blade') {
+      this.chargeStatusEl.textContent = 'THERMAL BLADE DRAWN // RMB FOR PISTOL';
+      this.chargeStatusEl.className = 'charge-status is-blade';
+    } else {
+      this.chargeStatusEl.textContent = 'LASER PISTOL ACTIVE // LMB FOR LARGE BLADE';
+      this.chargeStatusEl.className = 'charge-status';
+    }
+
+    // Active weapon highlights on action bar
+    this.hudRoot
+      .querySelector('#skill-blade')
+      ?.classList.toggle('is-active-weapon', snapshot.activeWeapon === 'blade');
+    const pistolSlot = this.hudRoot.querySelector('#skill-pistol');
+    pistolSlot?.classList.toggle('is-active-weapon', snapshot.activeWeapon === 'pistol');
+    pistolSlot?.classList.toggle('is-depleted', isDepleted);
+    const pistolBadge = this.hudRoot.querySelector('#pistol-slot-charge');
+    if (pistolBadge) {
+      pistolBadge.textContent = `${snapshot.pistolCharge}`;
+      pistolBadge.classList.toggle('is-empty', isDepleted);
+    }
 
     // Telemetry
     this.activeCountEl.textContent = `${snapshot.telemetry.activeEnemies}`;
@@ -332,25 +406,31 @@ export class HudController {
     const fpsVal = this.hudRoot.querySelector('#tele-fps');
     if (fpsVal) fpsVal.textContent = `${snapshot.fps}`;
 
-    // Defeat banner
     this.defeatBannerEl.classList.toggle('is-hidden', snapshot.alive);
 
-    // Target nameplate
+    // Target Nameplate (Path of Exile normal vs. Rare gold frame!)
     if (snapshot.targetEnemy) {
       const t = snapshot.targetEnemy;
       this.targetPlateEl.classList.remove('is-hidden');
+      this.targetPlateEl.classList.toggle('is-rare', t.rarity === 'rare');
       this.targetNameEl.textContent = `${t.name} // LVL ${t.level}`;
+      if (t.modifier) {
+        this.targetModEl.textContent = t.modifier;
+        this.targetModEl.classList.remove('is-hidden');
+      } else {
+        this.targetModEl.classList.add('is-hidden');
+      }
       this.targetStatusEl.textContent =
-        t.state === 'windup' ? 'TELEGRAPHING' : t.state === 'spawning' ? 'MATERIALIZING' : 'HOSTILE';
-      this.targetStatusEl.classList.toggle('is-warning', t.state === 'windup');
+        t.state === 'windup' ? 'TELEGRAPHING' : t.rarity === 'rare' ? 'RARE ALPHA' : 'HOSTILE';
+      this.targetStatusEl.classList.toggle('is-warning', t.state === 'windup' || t.rarity === 'rare');
       this.targetFillEl.style.width = `${Math.max(0, (t.hp / t.maxHp) * 100)}%`;
       this.targetHpTextEl.textContent = `${t.hp} / ${t.maxHp}`;
     } else {
       this.targetPlateEl.classList.add('is-hidden');
     }
 
-    // Skill cooldown overlays & RAM affordability
-    const updateSkill = (id: 'slash' | 'rail' | 'nova' | 'lunge', rem: number): void => {
+    // Cooldowns
+    const updateSkill = (id: 'blade' | 'pistol' | 'cyclone' | 'lunge', rem: number): void => {
       const def = SKILLS[id];
       const slot = this.hudRoot.querySelector<HTMLElement>(`#skill-${id}`);
       const overlay = this.hudRoot.querySelector<HTMLElement>(`#cd-${id}`);
@@ -366,12 +446,11 @@ export class HudController {
       }
     };
 
-    updateSkill('slash', snapshot.cooldowns.slash);
-    updateSkill('rail', snapshot.cooldowns.rail);
-    updateSkill('nova', snapshot.cooldowns.nova);
+    updateSkill('blade', snapshot.cooldowns.blade);
+    updateSkill('pistol', snapshot.cooldowns.pistol);
+    updateSkill('cyclone', snapshot.cooldowns.cyclone);
     updateSkill('lunge', snapshot.cooldowns.lunge);
 
-    // Dash charges
     const dashChargesEl = this.hudRoot.querySelector('#dash-charges');
     if (dashChargesEl) dashChargesEl.textContent = `${snapshot.cooldowns.dashCharges}`;
     const dashOverlay = this.hudRoot.querySelector<HTMLElement>('#cd-dash');
@@ -391,8 +470,98 @@ export class HudController {
     const enFlaskCd = this.hudRoot.querySelector<HTMLElement>('#flask-energy-cd');
     if (enFlaskCd) enFlaskCd.style.height = `${Math.min(100, snapshot.flasks.energyCooldown * 100)}%`;
 
-    // World-space enemy overhead health bars
     this.syncEnemyOverheadBars(snapshot);
+    this.syncLootPickupTags(snapshot);
+    if (this.minimapVisible) {
+      this.drawMinimap(snapshot);
+    }
+  }
+
+  private drawMinimap(snapshot: HudStateSnapshot): void {
+    const ctx = this.minimapCtx;
+    if (!ctx) return;
+    const size = 164;
+    const pad = 10;
+    const span = WORLD_HALF_SIZE * 2;
+    const mapX = (wx: number) => pad + ((wx + WORLD_HALF_SIZE) / span) * (size - pad * 2);
+    const mapY = (wz: number) => pad + ((wz + WORLD_HALF_SIZE) / span) * (size - pad * 2);
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = 'rgba(7, 13, 17, 0.92)';
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle perimeter ring
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pad, pad, size - pad * 2, size - pad * 2);
+
+    // Obstacles (rocks, trees, beacons)
+    for (const obs of this.callbacks.getObstacles()) {
+      const mx = mapX(obs.x);
+      const my = mapY(obs.z);
+      if (obs.kind === 'pod') {
+        ctx.fillStyle = '#ff981a';
+        ctx.beginPath();
+        ctx.arc(mx, my, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (obs.kind === 'beacon') {
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.65)';
+        ctx.fillRect(mx - 2, my - 2, 4, 4);
+      } else if (obs.kind === 'rock') {
+        ctx.fillStyle = 'rgba(130, 155, 165, 0.35)';
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(26, 98, 76, 0.55)';
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Energy cell ground drops
+    ctx.fillStyle = '#00f0ff';
+    for (const p of snapshot.pickups) {
+      ctx.fillRect(mapX(p.worldX) - 1.5, mapY(p.worldZ) - 1.5, 3, 3);
+    }
+
+    // Forest Stalker blips (Rare Alpha in gold diamond!)
+    for (const e of snapshot.enemies) {
+      const ex = mapX(e.worldX);
+      const ey = mapY(e.worldZ);
+      if (e.rarity === 'rare') {
+        ctx.fillStyle = '#fcee0a';
+        ctx.beginPath();
+        ctx.moveTo(ex, ey - 4.5);
+        ctx.lineTo(ex + 4.5, ey);
+        ctx.lineTo(ex, ey + 4.5);
+        ctx.lineTo(ex - 4.5, ey);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#ff2e4c';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Player directional triangle
+    const px = mapX(snapshot.playerX);
+    const py = mapY(snapshot.playerZ);
+    ctx.save();
+    ctx.translate(px, py);
+    // In canvas +Y is south (+Z in world), so facing angle (atan2(dx, dz)) maps cleanly
+    ctx.rotate(-snapshot.playerFacing + Math.PI);
+    ctx.fillStyle = '#00f0ff';
+    ctx.beginPath();
+    ctx.moveTo(0, -5.5);
+    ctx.lineTo(3.8, 4.2);
+    ctx.lineTo(-3.8, 4.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   private renderFlaskPips(selector: string, current: number, max: number): void {
@@ -426,6 +595,7 @@ export class HudController {
 
         el.style.transform = `translate3d(${enemy.screenX}px, ${enemy.screenY}px, 0) translate(-50%, -100%)`;
         el.classList.toggle('is-hovered', enemy.hovered);
+        el.classList.toggle('is-rare', enemy.rarity === 'rare');
         el.classList.toggle('is-windup', enemy.state === 'windup');
         const fill = el.firstElementChild as HTMLElement | null;
         if (fill) {
@@ -438,6 +608,30 @@ export class HudController {
       if (!seenIds.has(id)) {
         el.remove();
         this.enemyBarEls.delete(id);
+      }
+    }
+  }
+
+  private syncLootPickupTags(snapshot: HudStateSnapshot): void {
+    const seen = new Set<number>();
+    for (const p of snapshot.pickups) {
+      if (!p.visible) continue;
+      seen.add(p.id);
+      let el = this.lootTagEls.get(p.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'loot-ground-tag';
+        el.textContent = p.label;
+        this.worldOverlay.appendChild(el);
+        this.lootTagEls.set(p.id, el);
+      }
+      el.style.transform = `translate3d(${p.screenX}px, ${p.screenY}px, 0) translate(-50%, -100%)`;
+    }
+
+    for (const [id, el] of this.lootTagEls.entries()) {
+      if (!seen.has(id)) {
+        el.remove();
+        this.lootTagEls.delete(id);
       }
     }
   }

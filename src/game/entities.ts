@@ -3,14 +3,25 @@ export interface Vec2 {
   z: number;
 }
 
-export const ARENA_HALF_SIZE = 16.5;
-export const PLAYER_RADIUS = 0.65;
-export const SKELETON_RADIUS = 0.62;
+export interface ObstacleCircle {
+  x: number;
+  z: number;
+  radius: number;
+  kind: 'pod' | 'rock' | 'tree' | 'beacon';
+}
 
-export const PLAYER_SPAWN: Readonly<Vec2> = { x: 0, z: 7.5 };
-export const ENEMY_SPAWN_CENTER: Readonly<Vec2> = { x: 0, z: -6.5 };
+export const WORLD_HALF_SIZE = 26.5;
+export const ARENA_HALF_SIZE = WORLD_HALF_SIZE; // Backwards-compatible alias
+export const PLAYER_RADIUS = 0.62;
+export const STALKER_RADIUS = 0.68;
 
-export type SkillId = 'slash' | 'rail' | 'nova' | 'lunge' | 'dash';
+export const DROP_POD_POS: Readonly<Vec2> = { x: 0, z: 18.2 };
+export const PLAYER_SPAWN: Readonly<Vec2> = { x: 0, z: 13.8 };
+export const POD_RECHARGE_RADIUS = 4.6;
+
+export const MAX_PISTOL_CHARGE = 10;
+
+export type SkillId = 'blade' | 'pistol' | 'cyclone' | 'lunge' | 'dash';
 
 export interface SkillDefinition {
   id: SkillId;
@@ -18,56 +29,58 @@ export interface SkillDefinition {
   name: string;
   cooldown: number;
   energyCost: number;
+  pistolChargeCost?: number;
   description: string;
 }
 
 export const SKILLS: Record<SkillId, SkillDefinition> = {
-  slash: {
-    id: 'slash',
+  blade: {
+    id: 'blade',
     keyLabel: 'LMB',
-    name: 'Mono-Edge Slash',
-    cooldown: 0.34,
+    name: 'Thermal Greatsword',
+    cooldown: 0.42,
     energyCost: 0,
-    description: '3-hit cyber-katana cleave. Generates +6 Neural RAM on hit.',
+    description: '3-stage heavy blade cleave. Kills & finishers siphon +1 Pistol Charge & +8 RAM.',
   },
-  rail: {
-    id: 'rail',
+  pistol: {
+    id: 'pistol',
     keyLabel: 'RMB',
-    name: 'Arc Rail',
-    cooldown: 0.55,
-    energyCost: 14,
-    description: 'Fires a piercing plasma bolt toward your cursor.',
+    name: 'Laser Pistol',
+    cooldown: 0.28,
+    energyCost: 0,
+    pistolChargeCost: 1,
+    description: 'Precision high-velocity laser bolt. Uses limited Charge — switch to Blade when dry.',
   },
-  nova: {
-    id: 'nova',
+  cyclone: {
+    id: 'cyclone',
     keyLabel: 'Q',
-    name: 'Pulse Nova',
-    cooldown: 4.5,
-    energyCost: 26,
-    description: 'Emits a 360° EMP shockwave that damages and knocks back hostiles.',
+    name: 'Thermal Cyclone',
+    cooldown: 4.0,
+    energyCost: 24,
+    description: 'Wide 360° greatsword whirlwind cleave that knocks back surrounding forest stalkers.',
   },
   lunge: {
     id: 'lunge',
     keyLabel: 'E',
-    name: 'Phase Strike',
-    cooldown: 3.2,
-    energyCost: 20,
-    description: 'High-velocity cyber-lunge slicing through every target in its path.',
+    name: 'Blink Cleave',
+    cooldown: 3.0,
+    energyCost: 18,
+    description: 'Path-of-Exile style kinetic dash slicing cleanly through every monster in line.',
   },
   dash: {
     id: 'dash',
     keyLabel: 'SPACE',
-    name: 'Phase Dash',
-    cooldown: 2.0,
+    name: 'Thruster Dash',
+    cooldown: 1.9,
     energyCost: 0,
-    description: 'Instant evasion blink with brief invulnerability frames (2 charges).',
+    description: 'Instant evasive burst with brief invulnerability frames (2 charges).',
   },
 };
 
 export interface SkillCooldownState {
-  slash: number;
-  rail: number;
-  nova: number;
+  blade: number;
+  pistol: number;
+  cyclone: number;
   lunge: number;
   dashCharges: number;
   dashMaxCharges: number;
@@ -103,74 +116,101 @@ export interface FloatingNumberEvent {
   worldY: number;
   worldZ: number;
   text: string;
-  kind: 'normal' | 'crit' | 'player-hit' | 'heal' | 'energy' | 'status';
+  kind: 'normal' | 'crit' | 'player-hit' | 'heal' | 'energy' | 'status' | 'charge';
 }
 
 export interface EnemyHudSnapshot {
   id: number;
   name: string;
   level: number;
+  rarity: 'normal' | 'rare';
+  modifier?: string;
   hp: number;
   maxHp: number;
-  state: 'spawning' | 'chase' | 'windup' | 'recover';
+  state: 'idle' | 'spawning' | 'chase' | 'windup' | 'recover';
+  worldX: number;
+  worldZ: number;
   screenX: number;
   screenY: number;
   visible: boolean;
   hovered: boolean;
 }
 
+export interface LootPickupSnapshot {
+  id: number;
+  label: string;
+  worldX: number;
+  worldZ: number;
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+}
+
 export interface HudStateSnapshot {
+  zoneName: string;
   hp: number;
   maxHp: number;
   energy: number;
   maxEnergy: number;
+  pistolCharge: number;
+  pistolMaxCharge: number;
+  activeWeapon: 'pistol' | 'blade';
+  nearDropPod: boolean;
   alive: boolean;
+  playerX: number;
+  playerZ: number;
+  playerFacing: number;
   cooldowns: SkillCooldownState;
   flasks: FlaskState;
   telemetry: CombatTelemetry;
   fps: number;
   targetEnemy: EnemyHudSnapshot | null;
   enemies: EnemyHudSnapshot[];
+  pickups: LootPickupSnapshot[];
 }
 
-export function clampToArena(pos: Vec2, margin = 0.85): Vec2 {
-  const limit = ARENA_HALF_SIZE - margin;
+export function clampToArena(pos: Vec2, margin = 1.4): Vec2 {
+  const limit = WORLD_HALF_SIZE - margin;
   return {
     x: Math.max(-limit, Math.min(limit, pos.x)),
     z: Math.max(-limit, Math.min(limit, pos.z)),
   };
 }
 
-export function distance2D(a: Vec2, b: Vec2): number {
-  const dx = a.x - b.x;
-  const dz = a.z - b.z;
-  return Math.hypot(dx, dz);
-}
-
 /**
- * Computes a clean, non-overlapping spawn position around the enemy spawn pad
- * when spawning one or more default skeletons.
+ * Smooth circle-vs-circle obstacle sliding so characters navigate naturally around
+ * the Drop Pod, mossy basalt boulders, trees, and survey beacons.
  */
-export function computeSkeletonSpawnPosition(existingCount: number): Vec2 {
-  if (existingCount === 0) {
-    return { x: ENEMY_SPAWN_CENTER.x, z: ENEMY_SPAWN_CENTER.z };
+export function resolveWorldObstacles(
+  pos: Vec2,
+  entityRadius: number,
+  obstacles: readonly ObstacleCircle[],
+): Vec2 {
+  let x = pos.x;
+  let z = pos.z;
+  for (const obs of obstacles) {
+    const dx = x - obs.x;
+    const dz = z - obs.z;
+    const minDist = entityRadius + obs.radius;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < minDist * minDist) {
+      const dist = Math.sqrt(distSq);
+      if (dist < 0.0001) {
+        z += minDist;
+      } else {
+        const push = minDist - dist;
+        x += (dx / dist) * push;
+        z += (dz / dist) * push;
+      }
+    }
   }
-  const ringIndex = Math.floor((existingCount - 1) / 6) + 1;
-  const slot = (existingCount - 1) % 6;
-  const angle = (slot / 6) * Math.PI * 2 + ringIndex * 0.45;
-  const radius = 2.4 * ringIndex;
-  return clampToArena(
-    {
-      x: ENEMY_SPAWN_CENTER.x + Math.cos(angle) * radius,
-      z: ENEMY_SPAWN_CENTER.z + Math.sin(angle) * radius,
-    },
-    1.5,
-  );
+  return clampToArena({ x, z }, 1.2);
 }
 
-/**
- * Rolls ARPG damage with variance and critical strike multiplier.
- */
+export function distance2D(a: Vec2, b: Vec2): number {
+  return Math.hypot(a.x - b.x, a.z - b.z);
+}
+
 export function rollDamage(
   baseDamage: number,
   critChance: number,
@@ -186,9 +226,6 @@ export function rollDamage(
   };
 }
 
-/**
- * Checks whether a target lies within a forward melee cleave arc.
- */
 export function isTargetInArc(
   origin: Vec2,
   facingAngle: number,

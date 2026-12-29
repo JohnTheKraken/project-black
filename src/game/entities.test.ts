@@ -1,37 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ARENA_HALF_SIZE,
   clampToArena,
-  computeSkeletonSpawnPosition,
-  ENEMY_SPAWN_CENTER,
   isTargetInArc,
+  resolveWorldObstacles,
   rollDamage,
+  WORLD_HALF_SIZE,
 } from './entities';
 
-describe('arena and combat helpers', () => {
-  it('clamps coordinates cleanly within arena walls', () => {
-    const clamped = clampToArena({ x: 99, z: -99 }, 1.0);
-    expect(clamped.x).toBe(ARENA_HALF_SIZE - 1.0);
-    expect(clamped.z).toBe(-(ARENA_HALF_SIZE - 1.0));
+describe('forest dropzone bounds, collisions, and combat helpers', () => {
+  it('clamps coordinates cleanly within forest zone boundaries', () => {
+    const clamped = clampToArena({ x: 99, z: -99 }, 1.2);
+    expect(clamped.x).toBe(WORLD_HALF_SIZE - 1.2);
+    expect(clamped.z).toBe(-(WORLD_HALF_SIZE - 1.2));
   });
 
-  it('places the first skeleton on the hostile pad and spaces additional spawns without overlap', () => {
-    const first = computeSkeletonSpawnPosition(0);
-    expect(first).toEqual(ENEMY_SPAWN_CENTER);
-
-    const second = computeSkeletonSpawnPosition(1);
-    const third = computeSkeletonSpawnPosition(2);
-    expect(Math.hypot(second.x - first.x, second.z - first.z)).toBeGreaterThan(2.0);
-    expect(Math.hypot(third.x - second.x, third.z - second.z)).toBeGreaterThan(2.0);
+  it('pushes entities smoothly outside rock and drop pod obstacle circles', () => {
+    const obstacles = [{ x: 0, z: 0, radius: 2.0, kind: 'pod' as const }];
+    const resolved = resolveWorldObstacles({ x: 1.0, z: 0 }, 0.6, obstacles);
+    expect(Math.hypot(resolved.x, resolved.z)).toBeGreaterThanOrEqual(2.59);
   });
 
-  it('detects targets inside the forward cleave cone and rejects targets behind', () => {
+  it('detects targets inside the forward blade cleave arc and rejects targets behind', () => {
     const origin = { x: 0, z: 0 };
-    const facingNorth = Math.PI; // +Z is 0, -Z is PI
+    const facingNorth = Math.PI;
 
-    expect(isTargetInArc(origin, facingNorth, { x: 0, z: -2.0 }, 3.0, Math.PI / 3)).toBe(true);
-    expect(isTargetInArc(origin, facingNorth, { x: 0, z: 2.0 }, 3.0, Math.PI / 3)).toBe(false);
-    expect(isTargetInArc(origin, facingNorth, { x: 0, z: -4.5 }, 3.0, Math.PI / 3)).toBe(false);
+    expect(isTargetInArc(origin, facingNorth, { x: 0, z: -2.4 }, 3.2, Math.PI / 3)).toBe(true);
+    expect(isTargetInArc(origin, facingNorth, { x: 0, z: 2.0 }, 3.2, Math.PI / 3)).toBe(false);
+    expect(isTargetInArc(origin, facingNorth, { x: 0, z: -4.5 }, 3.2, Math.PI / 3)).toBe(false);
   });
 
   it('applies critical strike multipliers deterministically', () => {
