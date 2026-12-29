@@ -6,6 +6,7 @@ import dropPodUrl from '../assets/models/drop_pod.glb';
 import frontierBeaconUrl from '../assets/models/frontier_beacon.glb';
 import mossRockUrl from '../assets/models/moss_rock.glb';
 import stalkerUrl from '../assets/models/stalker.glb';
+import { applyProceduralTexturesToScene } from './textures';
 
 export type ModelAssetId =
   | 'cyber_runner'
@@ -27,8 +28,8 @@ const MODEL_URLS: Record<ModelAssetId, string> = {
 /**
  * Reusable glTF 2.0 / GLB asset registry for Project Black.
  * Loads all Blender-exported Area 1 models once (using pure-memory parseAsync
- * for embedded data-URI bundles) and returns clean instances with optional
- * per-instance material cloning for combat hit-flash VFX.
+ * for embedded data-URI bundles), applies stylized PBR textures across all
+ * materials, and returns clean instances with optional per-instance material cloning.
  */
 export class AssetLoader {
   private readonly loader = new GLTFLoader();
@@ -55,6 +56,7 @@ export class AssetLoader {
     const promise = loadPromise
       .then((gltf) => {
         const root = gltf.scene;
+        applyProceduralTexturesToScene(root);
         root.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = true;

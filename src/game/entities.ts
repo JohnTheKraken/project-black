@@ -1,3 +1,5 @@
+import type { ItemRarity } from './items';
+
 export interface Vec2 {
   x: number;
   z: number;
@@ -138,7 +140,10 @@ export interface EnemyHudSnapshot {
 
 export interface LootPickupSnapshot {
   id: number;
+  kind: 'cell' | 'gear';
   label: string;
+  rarity?: ItemRarity;
+  slotLabel?: string;
   worldX: number;
   worldZ: number;
   screenX: number;
@@ -157,6 +162,8 @@ export interface HudStateSnapshot {
   activeWeapon: 'pistol' | 'blade';
   nearDropPod: boolean;
   alive: boolean;
+  bagCount: number;
+  unreadLootCount: number;
   playerX: number;
   playerZ: number;
   playerFacing: number;

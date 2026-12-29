@@ -6,7 +6,7 @@ import {
   type ObstacleCircle,
 } from './entities';
 import {
-  createForestGroundTexture,
+  createForestGroundMaps,
   createImpactCraterTexture,
   createTrailPatchTexture,
 } from './materials';
@@ -109,12 +109,15 @@ export function createForestWorld(): ForestWorld {
     obstacles.push({ x: b.x, z: b.z, radius: 0.72, kind: 'beacon' });
   }
 
-  // 1. Stylized Exoplanet Forest Floor
-  const groundTex = createForestGroundTexture();
+  // 1. Stylized Exoplanet Forest Floor (Albedo + Bump + Wet-Moss Roughness)
+  const groundMaps = createForestGroundMaps();
   const groundMat = new THREE.MeshStandardMaterial({
-    color: groundTex ? 0xffffff : 0x101818,
-    map: groundTex ?? undefined,
-    roughness: 0.84,
+    color: groundMaps ? 0xffffff : 0x101818,
+    map: groundMaps?.map ?? undefined,
+    bumpMap: groundMaps?.bumpMap ?? undefined,
+    bumpScale: 0.08,
+    roughnessMap: groundMaps?.roughnessMap ?? undefined,
+    roughness: 0.9,
     metalness: 0.08,
   });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(130, 130), groundMat);
