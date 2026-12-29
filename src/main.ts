@@ -49,19 +49,19 @@ settingsModal = new SettingsModal(modalRoot, currentSettings, {
     engine.sound.playUiClick();
   },
   onTestSfx: () => {
-    engine.sound.playHit(true);
+    engine.sound.playLaserShot();
   },
 });
 
 hud = new HudController(hudRoot, worldOverlay, currentSettings, {
-  onSpawnSkeleton: () => {
-    engine.spawnSkeleton();
+  onSpawnPack: () => {
+    engine.spawnForestPack();
   },
-  onResetPlayer: () => {
+  onResetZone: () => {
+    engine.resetZone();
+  },
+  onRespawnAtPod: () => {
     engine.resetPlayer();
-  },
-  onClearEnemies: () => {
-    engine.clearEnemies();
   },
   onOpenSettings: () => {
     engine.sound.playUiClick();
@@ -85,10 +85,11 @@ hud = new HudController(hudRoot, worldOverlay, currentSettings, {
   onUseFlask: (kind) => {
     engine.useFlask(kind);
   },
+  getObstacles: () => engine.getObstacles(),
   projectWorldToScreen: (x, y, z) => engine.projectWorldToScreen(x, y, z),
 });
 
-// ESC toggles Settings modal & simulation pause cleanly
+// ESC toggles Settings modal & pause; TAB toggles Path of Exile minimap
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -99,5 +100,9 @@ window.addEventListener('keydown', (e) => {
       engine.setPaused(true);
       settingsModal.open();
     }
+  } else if (e.key === 'Tab' && !settingsModal.getIsOpen()) {
+    e.preventDefault();
+    engine.sound.playUiClick();
+    hud.toggleMinimap();
   }
 });

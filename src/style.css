@@ -339,18 +339,26 @@ kbd {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
-/* ---- Top-Right Utility Actions ---- */
+/* ---- Top-Right Utility Actions & PoE Minimap ---- */
 
-.hud-top-right {
+.hud-top-right-col {
   position: fixed;
   top: 18px;
   right: 18px;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+  transform: scale(var(--ui-scale));
+  transform-origin: top right;
+}
+
+.hud-top-right {
+  display: flex;
   align-items: center;
   gap: 8px;
   pointer-events: auto;
-  transform: scale(var(--ui-scale));
-  transform-origin: top right;
 }
 
 .btn-utility {
@@ -1189,8 +1197,201 @@ kbd {
   background: #fff54d;
 }
 
+/* ---- Area 1: Laser Pistol Charge Panel, PoE Minimap, Rare Target & Loot Tags ---- */
+
+.charge-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  background: rgba(7, 12, 18, 0.78);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+}
+
+.charge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.charge-label {
+  color: var(--text-secondary);
+}
+
+.charge-readout {
+  color: var(--accent-cyan);
+  font-weight: 700;
+}
+
+.charge-pips {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+}
+
+.c-pip {
+  height: 8px;
+  background: rgba(148, 179, 208, 0.14);
+  border: 1px solid rgba(148, 179, 208, 0.14);
+}
+
+.c-pip.is-full {
+  background: var(--accent-cyan);
+  border-color: var(--accent-cyan);
+}
+
+.c-pip.is-low {
+  background: var(--accent-yellow);
+  border-color: var(--accent-yellow);
+}
+
+.charge-status {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: var(--text-secondary);
+}
+
+.charge-status.is-empty {
+  color: #ff6b81;
+}
+
+.charge-status.is-blade {
+  color: #ff9f43;
+}
+
+.charge-status.is-recharging {
+  color: var(--accent-cyan);
+}
+
+.btn-accent-ghost {
+  border-color: rgba(252, 238, 10, 0.42);
+  color: var(--accent-yellow);
+}
+
+.btn-accent-ghost:hover {
+  background: rgba(252, 238, 10, 0.14);
+  border-color: var(--accent-yellow);
+}
+
+.minimap-panel {
+  width: 178px;
+  padding: 7px;
+  background: rgba(9, 14, 20, 0.88);
+  border: 1px solid var(--border-subtle);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.minimap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.minimap-coord {
+  color: var(--accent-cyan);
+}
+
+#poe-minimap {
+  display: block;
+  width: 164px;
+  height: 164px;
+  border: 1px solid rgba(148, 179, 208, 0.18);
+}
+
+.target-plate.is-rare {
+  border-color: rgba(252, 238, 10, 0.78);
+}
+
+.target-plate.is-rare .target-name {
+  color: var(--accent-yellow);
+}
+
+.target-plate.is-rare .target-bar-fill {
+  background: linear-gradient(90deg, #b87300, #fcee0a);
+}
+
+.target-mod {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: #ffd166;
+  margin-bottom: 6px;
+}
+
+.skill-slot.is-active-weapon {
+  border-color: var(--accent-yellow);
+}
+
+.skill-slot.is-depleted {
+  border-color: rgba(255, 46, 76, 0.55);
+  opacity: 0.65;
+}
+
+.pistol-badge {
+  position: absolute;
+  bottom: 2px;
+  right: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-cyan);
+  z-index: 3;
+}
+
+.pistol-badge.is-empty {
+  color: #ff4763;
+}
+
+.enemy-overhead-bar.is-rare {
+  border-color: var(--accent-yellow);
+  width: 72px;
+  height: 8px;
+}
+
+.enemy-overhead-bar.is-rare .enemy-overhead-fill {
+  background: linear-gradient(90deg, #d98200, #fcee0a);
+}
+
+.loot-ground-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 7px;
+  background: rgba(6, 13, 20, 0.92);
+  border: 1px solid rgba(0, 229, 255, 0.72);
+  color: var(--accent-cyan);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.float-charge {
+  color: var(--accent-cyan);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+
 @media (max-width: 900px) {
-  .controls-strip {
+  .controls-strip,
+  .minimap-panel {
     display: none;
   }
 

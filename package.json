@@ -1,6 +1,6 @@
 {
   "name": "project-black",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "assets:skeleton": "blender --background --python-exit-code 1 --python tools/blender/build_chrome_skeleton.py -- --glb src/assets/models/chrome_skeleton.glb --blend tools/blender/output/chrome_skeleton.blend"
+    "assets:all": "blender --background --python-exit-code 1 --python tools/blender/build_cyber_runner.py && blender --background --python-exit-code 1 --python tools/blender/build_stalker.py && blender --background --python-exit-code 1 --python tools/blender/build_forest_assets.py"
   },
   "dependencies": {
     "three": "^0.188.0"

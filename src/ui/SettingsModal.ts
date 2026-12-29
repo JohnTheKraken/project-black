@@ -313,14 +313,14 @@ export class SettingsModal {
       <div class="keybind-sheet">
         <h4>KEYBIND REFERENCE</h4>
         <div class="keybind-grid">
-          <div><kbd>LMB</kbd><span>Move / Mono-Edge Slash</span></div>
-          <div><kbd>SHIFT+LMB</kbd><span>Stand &amp; Slash</span></div>
-          <div><kbd>RMB</kbd><span>Arc Rail (Piercing Bolt)</span></div>
-          <div><kbd>Q</kbd><span>Pulse Nova (360° AoE)</span></div>
-          <div><kbd>E</kbd><span>Phase Strike (Lunge)</span></div>
-          <div><kbd>SPACE</kbd><span>Phase Dash (i-Frames)</span></div>
-          <div><kbd>1 / 2</kbd><span>Nano-Stim / Synapse Cell</span></div>
-          <div><kbd>T / R</kbd><span>Spawn Skeleton / Reset</span></div>
+          <div><kbd>LMB</kbd><span>Move / Thermal Greatsword</span></div>
+          <div><kbd>SHIFT+LMB</kbd><span>Stand &amp; Cleave</span></div>
+          <div><kbd>RMB</kbd><span>Laser Pistol (Limited Charge)</span></div>
+          <div><kbd>Q</kbd><span>Thermal Cyclone (360° Blade)</span></div>
+          <div><kbd>E</kbd><span>Blink Cleave (Dash-Slice)</span></div>
+          <div><kbd>SPACE</kbd><span>Thruster Dash (i-Frames)</span></div>
+          <div><kbd>1 / 2</kbd><span>Life Flask / Neural Flask</span></div>
+          <div><kbd>TAB / R</kbd><span>Minimap / Reset Dropzone</span></div>
         </div>
       </div>
     `;

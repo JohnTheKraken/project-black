@@ -1,11 +1,5 @@
 import * as THREE from 'three';
 
-/**
- * Generates crisp, timeless procedural canvas textures for stylized cyberpunk
- * architecture (clean chamfered panels, satin-matte carbon slate, crisp
- * holographic pad decals) that stay sharp at any resolution and avoid muddy
- * photo-noise that dates quickly.
- */
 function createCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
@@ -16,137 +10,73 @@ function createCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2
   return [canvas, ctx];
 }
 
-export function createArenaFloorTexture(): THREE.CanvasTexture | null {
+/**
+ * Generates a timeless stylized exoplanet forest floor texture: dark wet volcanic
+ * loam, moss clusters, subtle basalt pebbles, and bioluminescent mycelium veins.
+ */
+export function createForestGroundTexture(): THREE.CanvasTexture | null {
   const pair = createCanvas(512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
 
-  // Base deep obsidian-slate tile
-  ctx.fillStyle = '#121821';
+  // Deep damp obsidian-moss soil base
+  ctx.fillStyle = '#0e1616';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle alternating satin-matte composite panels (2x2 large industrial slabs)
-  const slabs = [
-    { x: 0, y: 0, color: '#141b26' },
-    { x: 256, y: 0, color: '#111720' },
-    { x: 0, y: 256, color: '#111720' },
-    { x: 256, y: 256, color: '#141b26' },
-  ];
-  for (const s of slabs) {
-    ctx.fillStyle = s.color;
-    ctx.fillRect(s.x + 4, s.y + 4, 248, 248);
-
-    // Inner chamfer bevel highlight
-    ctx.strokeStyle = 'rgba(130, 175, 215, 0.07)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(s.x + 10, s.y + 10, 236, 236);
-
-    // Corner bolt/fastener ticks
-    ctx.fillStyle = 'rgba(160, 200, 235, 0.14)';
-    ctx.fillRect(s.x + 18, s.y + 18, 5, 5);
-    ctx.fillRect(s.x + 233, s.y + 18, 5, 5);
-    ctx.fillRect(s.x + 18, s.y + 233, 5, 5);
-    ctx.fillRect(s.x + 233, s.y + 233, 5, 5);
+  // Layered organic moss & wet earth patches (deterministic pseudo-random)
+  for (let i = 0; i < 42; i++) {
+    const x = (i * 137 + 41) % 512;
+    const y = (i * 223 + 73) % 512;
+    const r = 28 + ((i * 29) % 58);
+    const isMoss = i % 3 !== 0;
+    const grad = ctx.createRadialGradient(x, y, 4, x, y, r);
+    grad.addColorStop(0, isMoss ? 'rgba(18, 46, 38, 0.42)' : 'rgba(26, 22, 20, 0.38)');
+    grad.addColorStop(1, 'rgba(14, 22, 22, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Deep crisp panel seams
-  ctx.strokeStyle = '#070a0f';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(0, 0, 512, 512);
-  ctx.beginPath();
-  ctx.moveTo(256, 0);
-  ctx.lineTo(256, 512);
-  ctx.moveTo(0, 256);
-  ctx.lineTo(512, 256);
-  ctx.stroke();
+  // Subtle dark pebble & pine-needle texture
+  for (let i = 0; i < 950; i++) {
+    const x = (i * 89 + 17) % 512;
+    const y = (i * 173 + 53) % 512;
+    const size = 1 + (i % 3);
+    ctx.fillStyle =
+      i % 7 === 0
+        ? 'rgba(0, 220, 180, 0.055)'
+        : i % 2 === 0
+          ? 'rgba(255, 255, 255, 0.025)'
+          : 'rgba(0, 0, 0, 0.16)';
+    ctx.fillRect(x, y, size, size);
+  }
 
-  // Hairline recessed conduit trace
-  ctx.strokeStyle = 'rgba(0, 229, 255, 0.12)';
+  // Fine bioluminescent forest root veins
+  ctx.strokeStyle = 'rgba(0, 215, 175, 0.055)';
   ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(256, 0);
-  ctx.lineTo(256, 512);
-  ctx.moveTo(0, 256);
-  ctx.lineTo(512, 256);
-  ctx.stroke();
-
-  // Micro architectural grain (very subtle, deterministic)
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.015)';
-  for (let i = 0; i < 650; i++) {
-    const x = (i * 97) % 512;
-    const y = (i * 193) % 512;
-    ctx.fillRect(x, y, 2, 2);
+  for (let i = 0; i < 6; i++) {
+    const sx = (i * 93 + 20) % 512;
+    const sy = (i * 131 + 40) % 512;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(sx + 65, sy + 28, sx + 125, sy - 18);
+    ctx.stroke();
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(9, 9);
+  texture.repeat.set(14, 14);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;
 }
 
-export function createWallPanelTexture(): THREE.CanvasTexture | null {
-  const pair = createCanvas(512);
-  if (!pair) return null;
-  const [canvas, ctx] = pair;
-
-  // Brutalist anodized steel/composite base
-  ctx.fillStyle = '#141a24';
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Horizontal architectural armor plates
-  ctx.fillStyle = '#19212e';
-  ctx.fillRect(14, 18, 484, 175);
-  ctx.fillRect(14, 212, 484, 190);
-
-  // Lower caution trim band (Cyberpunk 2077 / Shadowrun industrial aesthetic)
-  ctx.fillStyle = '#0c1016';
-  ctx.fillRect(0, 424, 512, 88);
-
-  // Subtle angled caution chevrons along lower curb
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 456, 512, 22);
-  ctx.clip();
-  ctx.fillStyle = 'rgba(252, 238, 10, 0.24)';
-  for (let x = -64; x < 576; x += 48) {
-    ctx.beginPath();
-    ctx.moveTo(x, 478);
-    ctx.lineTo(x + 22, 456);
-    ctx.lineTo(x + 42, 456);
-    ctx.lineTo(x + 20, 478);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // Sharp panel grooves & highlights
-  ctx.strokeStyle = '#070a0f';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(14, 18, 484, 175);
-  ctx.strokeRect(14, 212, 484, 190);
-
-  ctx.strokeStyle = 'rgba(170, 210, 240, 0.08)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(16, 20);
-  ctx.lineTo(496, 20);
-  ctx.moveTo(16, 214);
-  ctx.lineTo(496, 214);
-  ctx.stroke();
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.repeat.set(6, 1);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-export function createPadDecalTexture(accentHex: string, label: string): THREE.CanvasTexture | null {
+/**
+ * Charred thruster impact scorch & landing ring beneath the Orbital Drop Pod.
+ */
+export function createImpactCraterTexture(): THREE.CanvasTexture | null {
   const pair = createCanvas(512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
@@ -155,59 +85,57 @@ export function createPadDecalTexture(accentHex: string, label: string): THREE.C
   const cx = 256;
   const cy = 256;
 
-  // Soft radial glow core
-  const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 236);
-  grad.addColorStop(0, `${accentHex}38`);
-  grad.addColorStop(0.6, `${accentHex}14`);
-  grad.addColorStop(1, `${accentHex}00`);
-  ctx.fillStyle = grad;
+  // Charred carbon blast scorch
+  const scorch = ctx.createRadialGradient(cx, cy, 24, cx, cy, 240);
+  scorch.addColorStop(0, 'rgba(6, 7, 9, 0.94)');
+  scorch.addColorStop(0.55, 'rgba(14, 12, 10, 0.72)');
+  scorch.addColorStop(0.82, 'rgba(30, 18, 10, 0.25)');
+  scorch.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = scorch;
   ctx.beginPath();
-  ctx.arc(cx, cy, 236, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 240, 0, Math.PI * 2);
   ctx.fill();
 
-  // Outer tactical segmented ring
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 6;
-  for (let i = 0; i < 4; i++) {
-    const start = i * (Math.PI / 2) + 0.16;
-    const end = (i + 1) * (Math.PI / 2) - 0.16;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 210, start, end);
-    ctx.stroke();
-  }
-
-  // Inner thin ring + calibration ticks
-  ctx.strokeStyle = `${accentHex}aa`;
-  ctx.lineWidth = 2.5;
+  // Warm residual thruster heat ember ring
+  const ember = ctx.createRadialGradient(cx, cy, 62, cx, cy, 138);
+  ember.addColorStop(0, 'rgba(255, 110, 20, 0)');
+  ember.addColorStop(0.5, 'rgba(255, 120, 24, 0.22)');
+  ember.addColorStop(1, 'rgba(255, 110, 20, 0)');
+  ctx.fillStyle = ember;
   ctx.beginPath();
-  ctx.arc(cx, cy, 162, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 138, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle holographic power-dock perimeter ring around the pod
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.42)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([18, 14]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 206, 0, Math.PI * 2);
   ctx.stroke();
 
-  for (let i = 0; i < 24; i++) {
-    const angle = (i / 24) * Math.PI * 2;
-    const inner = i % 6 === 0 ? 142 : 154;
-    const outer = 168;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
-    ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
-    ctx.stroke();
-  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
-  // Center directional chevron
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 5;
+/**
+ * Subtle packed forest trail decal guiding the player north from the Drop Pod.
+ */
+export function createTrailPatchTexture(): THREE.CanvasTexture | null {
+  const pair = createCanvas(256);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+
+  ctx.clearRect(0, 0, 256, 256);
+  const grad = ctx.createRadialGradient(128, 128, 14, 128, 128, 120);
+  grad.addColorStop(0, 'rgba(46, 40, 34, 0.56)');
+  grad.addColorStop(0.6, 'rgba(34, 30, 26, 0.32)');
+  grad.addColorStop(1, 'rgba(20, 24, 22, 0)');
+  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.moveTo(cx - 26, cy + 16);
-  ctx.lineTo(cx, cy - 18);
-  ctx.lineTo(cx + 26, cy + 16);
-  ctx.stroke();
-
-  // Crisp stencil label
-  ctx.fillStyle = accentHex;
-  ctx.font = '700 26px "JetBrains Mono", "Share Tech Mono", monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, cx, cy + 92);
+  ctx.arc(128, 128, 120, 0, Math.PI * 2);
+  ctx.fill();
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
