@@ -2,17 +2,23 @@ name: Release Project Black
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
-        required: true
-        default: 'v0.1.0'
+        description: 'Release tag (optional — leave blank to auto-bump version)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-project-black
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -20,12 +26,104 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
+      - name: Resolve release version and notes
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node <<'EOF'
+          const { execSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const parseSemver = (v) => {
+            const m = String(v).replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+          };
+          const cmpSemver = (a, b) => {
+            for (let i = 0; i < 3; i++) {
+              if (a[i] !== b[i]) return a[i] - b[i];
+            }
+            return 0;
+          };
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const pkgVer = parseSemver(pkg.version) ?? [0, 1, 0];
+
+          let rawTags = '';
+          try {
+            rawTags = execSync('git tag --list "v*"', { encoding: 'utf8' });
+          } catch {}
+          const tags = rawTags
+            .split(/\r?\n/)
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .map((t) => ({ tag: t, parsed: parseSemver(t) }))
+            .filter((x) => x.parsed !== null)
+            .sort((a, b) => cmpSemver(b.parsed, a.parsed));
+
+          const latestTag = tags[0] ?? null;
+
+          let releaseTag = '';
+          if (process.env.EVENT_NAME === 'workflow_dispatch' && process.env.INPUT_TAG.trim()) {
+            const t = process.env.INPUT_TAG.trim();
+            releaseTag = t.startsWith('v') ? t : `v${t}`;
+          } else if (process.env.REF_TYPE === 'tag') {
+            releaseTag = process.env.REF_NAME;
+          } else if (!latestTag) {
+            releaseTag = `v${pkgVer.join('.')}`;
+          } else if (cmpSemver(pkgVer, latestTag.parsed) > 0) {
+            releaseTag = `v${pkgVer.join('.')}`;
+          } else {
+            const [maj, min, pat] = latestTag.parsed;
+            releaseTag = `v${maj}.${min}.${pat + 1}`;
+          }
+
+          const prevTag =
+            latestTag && latestTag.tag !== releaseTag ? latestTag.tag : tags[1]?.tag ?? '';
+          const range = prevTag ? `${prevTag}..HEAD` : 'HEAD';
+
+          let logLines = [];
+          try {
+            const raw = execSync(`git log ${range} --no-merges --pretty=format:%s -n 10`, {
+              encoding: 'utf8',
+            });
+            logLines = raw
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter((s) => s && !s.startsWith('chore: untrack'));
+          } catch {}
+
+          if (logLines.length === 0) {
+            logLines = [
+              'Area 01: Verdant Dropzone — forest planet Orbital Drop Pod landing zone with 100% Blender 4.0 Cyberpunk 2077 3D assets',
+              'Path of Exile combat loop: limited-charge Laser Pistol (RMB), 3-stage Large Thermal Greatsword (LMB/Q/E), energy cell drops, and corner minimap (TAB)',
+              'Refined skeletal animations, minimal physical SFX, and full 4-tab QoL Settings',
+            ];
+          }
+
+          fs.writeFileSync('/tmp/release_notes.json', JSON.stringify(logLines, null, 2));
+          fs.writeFileSync(
+            '/tmp/release_notes.md',
+            logLines.map((line) => `- ${line}`).join('\n') + '\n',
+          );
+
+          const ghOut = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(ghOut, `tag=${releaseTag}\n`);
+          fs.appendFileSync(ghOut, `version=${releaseTag.replace(/^v/, '')}\n`);
+          console.log('Resolved release tag:', releaseTag, '(previous:', prevTag || 'none', ')');
+          EOF
 
       - name: Install dependencies and build
         run: |
@@ -36,7 +134,8 @@ jobs:
 
       - name: Package ProjectBlack-Portable.zip and update.json
         env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p release/_stage/Game
           cp -r dist/* release/_stage/Game/
@@ -90,54 +189,53 @@ jobs:
           chmod +x release/_stage/start-project-black.sh
 
           cat <<'EOF' > "release/_stage/How to play.md"
-          # Project Black — Combat Testing Room
+          # Project Black — Area 01: Verdant Dropzone
 
-          1. Unpack the whole ZIP into a folder.
+          1. Unpack the whole ZIP into a folder (or launch directly from Kraken Launcher).
           2. Start `Start-ProjectBlack.bat` (Windows) or `./start-project-black.sh` (macOS/Linux).
-          3. Your browser opens straight into the combat testing room.
+          3. Your browser opens straight into Area 01 beside your Orbital Drop Pod.
 
-          Controls: WASD/Click Move · LMB Slash · RMB Arc Rail · Q Pulse Nova · E Phase Strike · Space Dash · 1/2 Flasks · T Spawn Skeleton · R Reset · ESC Settings
+          Controls: WASD/Click Move · LMB Large Thermal Blade · RMB Laser Pistol (Limited Charge) · Q Thermal Cyclone · E Blink Cleave · Space Thruster Dash · 1/2 Flasks · TAB Minimap · T Spawn Pack · R Reset Zone · ESC Settings
           EOF
 
           (cd release/_stage && zip -rq ../ProjectBlack-Portable.zip .)
           cp project-black.jpg release/project-black.jpg
 
-          VERSION="${RELEASE_TAG#v}"
           SIZE=$(stat -c%s release/ProjectBlack-Portable.zip)
           HASH=$(sha1sum release/ProjectBlack-Portable.zip | awk '{print $1}')
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-          cat <<EOF > release/update.json
-          {
-            "format": 1,
-            "id": "project-black",
-            "name": "Project Black",
-            "version": "${VERSION}",
-            "date": "${DATE}",
-            "size": ${SIZE},
-            "notes": [
-              "Open cyberpunk combat testing room with Carbon-Slate arena and tactical range rings",
-              "Articulated Cyber-Runner player rig and Chrome Skeleton AI with telegraphed strikes",
-              "Full 4-tab QoL Settings modal (Audio, Graphics, Gameplay, Accessibility)"
-            ],
-            "download": "https://github.com/JohnTheKraken/project-black/releases/download/${RELEASE_TAG}/ProjectBlack-Portable.zip",
-            "hash": "${HASH}"
-          }
-          EOF
+          SIZE="$SIZE" HASH="$HASH" DATE="$DATE" node -e '
+            const fs = require("node:fs");
+            const notes = JSON.parse(fs.readFileSync("/tmp/release_notes.json", "utf8"));
+            const manifest = {
+              format: 1,
+              id: "project-black",
+              name: "Project Black",
+              version: process.env.RELEASE_VERSION,
+              date: process.env.DATE,
+              size: Number(process.env.SIZE),
+              notes,
+              download: `https://github.com/JohnTheKraken/project-black/releases/download/${process.env.RELEASE_TAG}/ProjectBlack-Portable.zip`,
+              hash: process.env.HASH,
+            };
+            fs.writeFileSync("release/update.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${RELEASE_TAG#v}"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release/ProjectBlack-Portable.zip release/update.json release/project-black.jpg --clobber
+            gh release edit "$RELEASE_TAG" --latest
           else
             gh release create "$RELEASE_TAG" \
-              --title "Project Black ${VERSION}" \
-              --notes "- Open cyberpunk combat testing room with Carbon-Slate arena and tactical range rings
-          - Articulated Cyber-Runner player rig and Chrome Skeleton AI with telegraphed strikes
-          - Full 4-tab QoL Settings modal (Audio, Graphics, Gameplay, Accessibility)" \
+              --target "${{ github.sha }}" \
+              --latest \
+              --title "Project Black ${RELEASE_VERSION}" \
+              --notes-file /tmp/release_notes.md \
               release/ProjectBlack-Portable.zip release/update.json release/project-black.jpg
           fi
