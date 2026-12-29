@@ -1,37 +1,103 @@
-import * as THREE from 'three';
-import { createBootstrapScene } from './engine/createScene';
+import { loadSettings, saveSettings, type GameSettings } from './config/settings';
+import { GameEngine } from './game/GameEngine';
+import { HudController } from './ui/HudController';
+import { SettingsModal } from './ui/SettingsModal';
 import './style.css';
 
-const container = document.getElementById('app');
-if (!container) {
-  throw new Error('Missing #app mount container');
+const viewport = document.getElementById('viewport');
+const worldOverlay = document.getElementById('world-overlay');
+const hudRoot = document.getElementById('hud-root');
+const modalRoot = document.getElementById('modal-root');
+
+if (!viewport || !worldOverlay || !hudRoot || !modalRoot) {
+  throw new Error('Missing required application mount containers');
 }
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-container.appendChild(renderer.domElement);
+let currentSettings: GameSettings = loadSettings();
+let engine!: GameEngine;
+let hud!: HudController;
+let settingsModal!: SettingsModal;
 
-const { scene, camera, beacon } = createBootstrapScene(
-  window.innerWidth / window.innerHeight,
-);
+const applyAndPersistSettings = (next: GameSettings): void => {
+  currentSettings = { ...next };
+  saveSettings(currentSettings);
+  engine.applySettings(currentSettings);
+  hud.applySettings(currentSettings);
+  settingsModal.syncSettings(currentSettings);
+};
 
-const clock = new THREE.Clock();
+engine = new GameEngine(viewport, currentSettings, {
+  onHudUpdate: (snapshot) => {
+    hud?.update(snapshot);
+  },
+  onFloatingNumber: (event) => {
+    hud?.spawnFloatingNumber(event);
+  },
+  onSettingsChange: (next) => {
+    applyAndPersistSettings(next);
+  },
+});
 
-function onResize(): void {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-}
+settingsModal = new SettingsModal(modalRoot, currentSettings, {
+  onChange: (next) => {
+    applyAndPersistSettings(next);
+  },
+  onClose: () => {
+    engine.setPaused(false);
+  },
+  onPlayClick: () => {
+    engine.sound.playUiClick();
+  },
+  onTestSfx: () => {
+    engine.sound.playHit(true);
+  },
+});
 
-window.addEventListener('resize', onResize);
+hud = new HudController(hudRoot, worldOverlay, currentSettings, {
+  onSpawnSkeleton: () => {
+    engine.spawnSkeleton();
+  },
+  onResetPlayer: () => {
+    engine.resetPlayer();
+  },
+  onClearEnemies: () => {
+    engine.clearEnemies();
+  },
+  onOpenSettings: () => {
+    engine.sound.playUiClick();
+    engine.setPaused(true);
+    settingsModal.open();
+  },
+  onToggleMute: () => {
+    engine.sound.playUiClick();
+    applyAndPersistSettings({ ...currentSettings, muted: !currentSettings.muted });
+  },
+  onToggleHints: () => {
+    engine.sound.playUiClick();
+    applyAndPersistSettings({
+      ...currentSettings,
+      showControlsHint: !currentSettings.showControlsHint,
+    });
+  },
+  onTriggerSkill: (skillId) => {
+    engine.triggerSkill(skillId);
+  },
+  onUseFlask: (kind) => {
+    engine.useFlask(kind);
+  },
+  projectWorldToScreen: (x, y, z) => engine.projectWorldToScreen(x, y, z),
+});
 
-function animate(): void {
-  const delta = clock.getDelta();
-  beacon.rotation.y += delta * 0.9;
-  beacon.rotation.x += delta * 0.35;
-  renderer.render(scene, camera);
-  requestAnimationFrame(animate);
-}
-
-animate();
+// ESC toggles Settings modal & simulation pause cleanly
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    engine.sound.playUiClick();
+    if (settingsModal.getIsOpen()) {
+      settingsModal.close();
+    } else {
+      engine.setPaused(true);
+      settingsModal.open();
+    }
+  }
+});
