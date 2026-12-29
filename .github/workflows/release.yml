@@ -1,0 +1,143 @@
+name: Release Project Black
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and build
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npx vite build --base=./
+
+      - name: Package ProjectBlack-Portable.zip and update.json
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          mkdir -p release/_stage/Game
+          cp -r dist/* release/_stage/Game/
+
+          cat <<'EOF' > release/_stage/launcher-server.mjs
+          #!/usr/bin/env node
+          import { spawn } from 'node:child_process';
+          import { createReadStream, existsSync, statSync } from 'node:fs';
+          import http from 'node:http';
+          import path from 'node:path';
+          import { fileURLToPath } from 'node:url';
+
+          const __dirname = path.dirname(fileURLToPath(import.meta.url));
+          const appDir = path.join(__dirname, 'Game');
+          const MIME = {
+            '.html': 'text/html; charset=utf-8',
+            '.js': 'application/javascript; charset=utf-8',
+            '.css': 'text/css; charset=utf-8',
+            '.json': 'application/json; charset=utf-8',
+            '.svg': 'image/svg+xml',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.webp': 'image/webp',
+            '.glb': 'model/gltf-binary',
+            '.gltf': 'model/gltf+json',
+            '.wasm': 'application/wasm',
+          };
+
+          const server = http.createServer((req, res) => {
+            const p = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+            const rel = path.posix.normalize(decodeURIComponent(p === '/' ? '/index.html' : p)).replace(/^(\.\.\/)+/, '').replace(/^\/+/, '');
+            const full = path.resolve(appDir, rel);
+            if (!full.startsWith(path.resolve(appDir)) || !existsSync(full) || !statSync(full).isFile()) {
+              res.writeHead(404); res.end('Not found'); return;
+            }
+            res.writeHead(200, { 'Content-Type': MIME[path.extname(full).toLowerCase()] ?? 'application/octet-stream' });
+            createReadStream(full).pipe(res);
+          });
+
+          server.listen(5173, '127.0.0.1', () => {
+            const url = 'http://127.0.0.1:5173/';
+            console.log(`\n  KRAKEN GAMES STUDIO // Project Black\n  Running at ${url}\n  Press Ctrl+C to close.\n`);
+            const cmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+            const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+            try { spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref(); } catch {}
+          });
+          EOF
+
+          printf '@echo off\r\nsetlocal\r\ncd /d "%%~dp0"\r\nwhere node >nul 2>nul || (echo Project Black needs Node.js 20+ from https://nodejs.org/ & pause & exit /b 1)\r\nnode launcher-server.mjs\r\n' > release/_stage/Start-ProjectBlack.bat
+          printf '#!/usr/bin/env bash\nset -euo pipefail\ncd "$(dirname "$0")"\ncommand -v node >/dev/null 2>&1 || { echo "Project Black needs Node.js 20+ (https://nodejs.org/)"; exit 1; }\nexec node launcher-server.mjs\n' > release/_stage/start-project-black.sh
+          chmod +x release/_stage/start-project-black.sh
+
+          cat <<'EOF' > "release/_stage/How to play.md"
+          # Project Black — Combat Testing Room
+
+          1. Unpack the whole ZIP into a folder.
+          2. Start `Start-ProjectBlack.bat` (Windows) or `./start-project-black.sh` (macOS/Linux).
+          3. Your browser opens straight into the combat testing room.
+
+          Controls: WASD/Click Move · LMB Slash · RMB Arc Rail · Q Pulse Nova · E Phase Strike · Space Dash · 1/2 Flasks · T Spawn Skeleton · R Reset · ESC Settings
+          EOF
+
+          (cd release/_stage && zip -rq ../ProjectBlack-Portable.zip .)
+          cp project-black.jpg release/project-black.jpg
+
+          VERSION="${RELEASE_TAG#v}"
+          SIZE=$(stat -c%s release/ProjectBlack-Portable.zip)
+          HASH=$(sha1sum release/ProjectBlack-Portable.zip | awk '{print $1}')
+          DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          cat <<EOF > release/update.json
+          {
+            "format": 1,
+            "id": "project-black",
+            "name": "Project Black",
+            "version": "${VERSION}",
+            "date": "${DATE}",
+            "size": ${SIZE},
+            "notes": [
+              "Open cyberpunk combat testing room with Carbon-Slate arena and tactical range rings",
+              "Articulated Cyber-Runner player rig and Chrome Skeleton AI with telegraphed strikes",
+              "Full 4-tab QoL Settings modal (Audio, Graphics, Gameplay, Accessibility)"
+            ],
+            "download": "https://github.com/JohnTheKraken/project-black/releases/download/${RELEASE_TAG}/ProjectBlack-Portable.zip",
+            "hash": "${HASH}"
+          }
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/ProjectBlack-Portable.zip release/update.json release/project-black.jpg --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              --title "Project Black ${VERSION}" \
+              --notes "- Open cyberpunk combat testing room with Carbon-Slate arena and tactical range rings
+          - Articulated Cyber-Runner player rig and Chrome Skeleton AI with telegraphed strikes
+          - Full 4-tab QoL Settings modal (Audio, Graphics, Gameplay, Accessibility)" \
+              release/ProjectBlack-Portable.zip release/update.json release/project-black.jpg
+          fi
