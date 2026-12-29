@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SoundEngine } from '../audio/SoundEngine';
 import type { GameSettings } from '../config/settings';
 import { createTestingArena, type TestingArena } from './arena';
+import { AssetLoader } from './assetLoader';
 import {
   clampToArena,
   computeSkeletonSpawnPosition,
@@ -79,6 +80,7 @@ export class GameEngine {
   private readonly container: HTMLElement;
   private readonly callbacks: EngineCallbacks;
   public readonly sound: SoundEngine;
+  private readonly assets = new AssetLoader();
 
   private settings: GameSettings;
   private renderer: THREE.WebGLRenderer;
@@ -282,6 +284,26 @@ export class GameEngine {
     this.bindEvents();
     this.emitHud();
 
+    // Preload Blender .glb assets and hot-swap any skeleton spawned during initial load
+    void this.assets.preloadAll().then(() => {
+      if (this.disposed) return;
+      for (const skel of this.skeletons) {
+        if (skel.rig.source === 'fallback') {
+          const glb = this.assets.instantiate('chrome_skeleton');
+          if (!glb) continue;
+          const nextRig = createSkeletonRig(glb);
+          nextRig.root.position.copy(skel.rig.root.position);
+          nextRig.root.rotation.copy(skel.rig.root.rotation);
+          nextRig.telegraphMat.color.setHex(
+            this.settings.highContrastTelegraphs ? 0xfcee0a : 0xff2e4c,
+          );
+          this.scene.remove(skel.rig.root);
+          this.scene.add(nextRig.root);
+          skel.rig = nextRig;
+        }
+      }
+    });
+
     this.lastTimestamp = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
   }
@@ -330,7 +352,8 @@ export class GameEngine {
   public spawnSkeleton(): void {
     this.sound.unlock();
     const spawnPos = computeSkeletonSpawnPosition(this.skeletons.length);
-    const rig = createSkeletonRig();
+    const glbInstance = this.assets.instantiate('chrome_skeleton');
+    const rig = createSkeletonRig(glbInstance);
     rig.root.position.set(spawnPos.x, 0, spawnPos.z);
     rig.telegraphMat.color.setHex(this.settings.highContrastTelegraphs ? 0xfcee0a : 0xff2e4c);
 

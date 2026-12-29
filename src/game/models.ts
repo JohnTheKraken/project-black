@@ -14,15 +14,16 @@ export interface PlayerRig {
 
 export interface SkeletonRig {
   root: THREE.Group;
-  body: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
+  body: THREE.Object3D;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
+  leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
   groundRing: THREE.Mesh;
   telegraphMesh: THREE.Mesh;
   telegraphMat: THREE.MeshBasicMaterial;
   hitFlashMaterials: THREE.MeshStandardMaterial[];
+  source: 'glb' | 'fallback';
 }
 
 /**
@@ -179,13 +180,94 @@ export function createPlayerRig(): PlayerRig {
   };
 }
 
+function attachSkeletonOverlays(root: THREE.Group): {
+  groundRing: THREE.Mesh;
+  telegraphMesh: THREE.Mesh;
+  telegraphMat: THREE.MeshBasicMaterial;
+} {
+  // Hostile ground selection ring
+  const groundRingMat = new THREE.MeshBasicMaterial({
+    color: 0xff2e4c,
+    transparent: true,
+    opacity: 0.48,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.66, 28), groundRingMat);
+  groundRing.rotation.x = -Math.PI / 2;
+  groundRing.position.y = 0.035;
+  root.add(groundRing);
+
+  // Readable ARPG Attack Telegraph Cone (only visible during windup)
+  const telegraphMat = new THREE.MeshBasicMaterial({
+    color: 0xff2e4c,
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const telegraphGeo = new THREE.CircleGeometry(2.55, 24, -Math.PI / 3, (Math.PI * 2) / 3);
+  const telegraphMesh = new THREE.Mesh(telegraphGeo, telegraphMat);
+  telegraphMesh.rotation.x = -Math.PI / 2;
+  telegraphMesh.rotation.z = -Math.PI / 2;
+  telegraphMesh.position.y = 0.19;
+  telegraphMesh.visible = false;
+  root.add(telegraphMesh);
+
+  return { groundRing, telegraphMesh, telegraphMat };
+}
+
 /**
- * Default Cyber-Skeleton ("CHROME SKELETON") Rig: stylized ivory-ceramic bone
- * plates over dark titanium joints, glowing crimson optic eyes & chest reactor,
- * layered ribcage, and a heated Mono-Bone Cleaver.
+ * Default Cyber-Skeleton ("CHROME SKELETON") Rig.
+ * When `gltfModel` (exported from Blender via tools/blender/build_chrome_skeleton.py)
+ * is provided, binds directly to its articulated pivot hierarchy (Body, LeftArm,
+ * RightArm, LeftLeg, RightLeg). Falls back to procedural geometry if not yet loaded.
  */
-export function createSkeletonRig(): SkeletonRig {
+export function createSkeletonRig(gltfModel?: THREE.Group | null): SkeletonRig {
   const root = new THREE.Group();
+
+  if (gltfModel) {
+    const body = gltfModel.getObjectByName('Body') ?? gltfModel;
+    const leftLeg = gltfModel.getObjectByName('LeftLeg') ?? new THREE.Group();
+    const rightLeg = gltfModel.getObjectByName('RightLeg') ?? new THREE.Group();
+    const leftArm = gltfModel.getObjectByName('LeftArm') ?? new THREE.Group();
+    const rightArm = gltfModel.getObjectByName('RightArm') ?? new THREE.Group();
+
+    const hitFlashSet = new Set<THREE.MeshStandardMaterial>();
+    gltfModel.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          // Only flash structural bone/chassis/chrome materials so glowing crimson eyes/edge stay vivid
+          const isEmissiveAccent =
+            mat.name.includes('Crimson') ||
+            mat.name.includes('Amber') ||
+            (mat.emissive.getHex() !== 0x000000 && mat.emissiveIntensity > 0.2);
+          if (!isEmissiveAccent) {
+            hitFlashSet.add(mat);
+          }
+        }
+      }
+    });
+
+    root.add(gltfModel);
+    const { groundRing, telegraphMesh, telegraphMat } = attachSkeletonOverlays(root);
+    return {
+      root,
+      body,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      groundRing,
+      telegraphMesh,
+      telegraphMat,
+      hitFlashMaterials: Array.from(hitFlashSet),
+      source: 'glb',
+    };
+  }
+
   const body = new THREE.Group();
   root.add(body);
 
@@ -339,36 +421,7 @@ export function createSkeletonRig(): SkeletonRig {
   const rightArm = buildBoneArm(0.38, true);
   body.add(leftArm, rightArm);
 
-  // Hostile ground selection ring
-  const groundRingMat = new THREE.MeshBasicMaterial({
-    color: 0xff2e4c,
-    transparent: true,
-    opacity: 0.48,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.66, 28), groundRingMat);
-  groundRing.rotation.x = -Math.PI / 2;
-  groundRing.position.y = 0.035;
-  root.add(groundRing);
-
-  // Readable ARPG Attack Telegraph Cone (only visible during windup)
-  const telegraphMat = new THREE.MeshBasicMaterial({
-    color: 0xff2e4c,
-    transparent: true,
-    opacity: 0.0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  // Circle sector facing +Z
-  const telegraphGeo = new THREE.CircleGeometry(2.55, 24, -Math.PI / 3, (Math.PI * 2) / 3);
-  const telegraphMesh = new THREE.Mesh(telegraphGeo, telegraphMat);
-  telegraphMesh.rotation.x = -Math.PI / 2;
-  // Rotate so CircleGeometry's +X center aligns with +Z forward
-  telegraphMesh.rotation.z = -Math.PI / 2;
-  telegraphMesh.position.y = 0.19;
-  telegraphMesh.visible = false;
-  root.add(telegraphMesh);
+  const { groundRing, telegraphMesh, telegraphMat } = attachSkeletonOverlays(root);
 
   return {
     root,
@@ -381,5 +434,6 @@ export function createSkeletonRig(): SkeletonRig {
     telegraphMesh,
     telegraphMat,
     hitFlashMaterials: [boneMat, jointMat],
+    source: 'fallback',
   };
 }
